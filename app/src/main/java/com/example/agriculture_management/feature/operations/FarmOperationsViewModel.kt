@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -11,6 +12,7 @@ import com.example.agriculture_management.core.Outcome
 import com.example.agriculture_management.data.local.ActivityRecordRow
 import com.example.agriculture_management.data.local.CropInventoryBalanceRow
 import com.example.agriculture_management.data.local.FarmOperationsRepository
+import com.example.agriculture_management.data.local.FarmRecordStatus
 import com.example.agriculture_management.data.local.FarmReportSummary
 import com.example.agriculture_management.data.local.ReminderRow
 import com.example.agriculture_management.data.local.entity.ExpenseEntity
@@ -256,13 +258,19 @@ class FarmOperationsViewModel(
     }
 }
 
+internal fun activityTypeToFarmLogKind(type: String): Int = when (type.trim().uppercase()) {
+    "HARVEST" -> 0
+    "SPRAY" -> 4
+    else -> 3
+}
+
 @Composable
 fun BindFarmStateToRoom(
     state: FarmState,
     operationsViewModel: FarmOperationsViewModel
 ) {
     val opsState by operationsViewModel.uiState.collectAsState()
-    val dateFormatter = SimpleDateFormat("dd/MM/yyyy", Locale.forLanguageTag("vi-VN"))
+    val dateFormatter = remember { SimpleDateFormat("dd/MM/yyyy", Locale.forLanguageTag("vi-VN")) }
 
     LaunchedEffect(opsState.inventory) {
         if (opsState.inventory.isNotEmpty()) {
@@ -279,12 +287,7 @@ fun BindFarmStateToRoom(
         val mergedLogs = mutableListOf<Pair<Long, FarmLog>>()
 
         opsState.activities.forEach { act ->
-            val kind = when (act.type.uppercase()) {
-                "WATER", "IRRIGATION" -> 0
-                "FERTILIZE", "CARE" -> 1
-                "HARVEST" -> 2
-                else -> 0
-            }
+            val kind = activityTypeToFarmLogKind(act.type)
             mergedLogs += act.performedAt to FarmLog(
                 title = act.title,
                 detail = "${act.plotName} • ${act.cropName}" +
@@ -295,23 +298,24 @@ fun BindFarmStateToRoom(
             )
         }
 
-        opsState.sales.filter { it.status == "COMPLETED" }.forEach { sale ->
+        opsState.sales.filter { it.status == FarmRecordStatus.POSTED }.forEach { sale ->
+            val customer = sale.customerName?.takeIf { it.isNotBlank() } ?: "Khách lẻ"
             mergedLogs += sale.soldAt to FarmLog(
-                title = "Bán nông sản (${sale.customerName})",
+                title = "Bán nông sản ($customer)",
                 detail = "Đơn hàng #${sale.id.takeLast(5).uppercase()}",
                 date = dateFormatter.format(Date(sale.soldAt)),
-                kind = 3,
-                amount = sale.totalVnd.toInt()
+                kind = 1,
+                amount = sale.totalVnd.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
             )
         }
 
-        opsState.expenses.filter { it.status == "PAID" }.forEach { exp ->
+        opsState.expenses.filter { it.status == FarmRecordStatus.POSTED }.forEach { exp ->
             mergedLogs += exp.paidAt to FarmLog(
                 title = exp.description,
                 detail = "Danh mục: ${exp.category}",
                 date = dateFormatter.format(Date(exp.paidAt)),
-                kind = 4,
-                amount = exp.amountVnd.toInt()
+                kind = 2,
+                amount = exp.amountVnd.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
             )
         }
 
@@ -331,7 +335,7 @@ fun BindFarmStateToRoom(
                         title = rem.title,
                         land = rem.plotName ?: "Toàn nông trại",
                         date = dateFormatter.format(Date(rem.dueAt)),
-                        done = rem.status == "COMPLETED"
+                        done = rem.status == FarmRecordStatus.DONE
                     )
                 }
             )

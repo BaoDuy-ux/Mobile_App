@@ -41,9 +41,9 @@ fun ScreenGallery(screen: Screen,state: FarmState) {
         Screen.Reminders -> RemindersScreen(state,{})
         Screen.Settings -> SettingsScreen(state,{},{},{})
         Screen.Backup -> BackupScreen(state,{},{})
-        Screen.Profile -> ProfileScreen(state,{},{})
+        Screen.Profile -> ProfileScreen(state,{},logout={})
         Screen.More -> MoreScreen(state,{},{},{})
         Screen.Empty -> EmptyScreen({},{})
-        Screen.Record -> RecordScreen(0,state,{},{})
+        Screen.Record -> RecordScreen(0,state,{},saved={})
     }
 }

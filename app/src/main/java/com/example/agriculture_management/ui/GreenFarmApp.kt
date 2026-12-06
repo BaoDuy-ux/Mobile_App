@@ -45,10 +45,7 @@ fun GreenFarmApp(store: FarmState? = null) {
     val roomLands = plotState.plots.map { plot -> plot.toLand(plotState.plantings.filter { it.plotId == plot.id }) }
     val operationsRepository = remember(database) { FarmOperationsRepository(database) }
     val operationsViewModel: FarmOperationsViewModel = viewModel(factory = remember(operationsRepository) { object : ViewModelProvider.Factory { @Suppress("UNCHECKED_CAST") override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T = FarmOperationsViewModel(operationsRepository) as T } })
-    val opsState = operationsViewModel.uiState
-    BindFarmStateToRoom(state = state, operationsViewModel = operationsViewModel)
-    LaunchedEffect(opsState.error, opsState.successMessage) { (opsState.error ?: opsState.successMessage)?.let { message(it); operationsViewModel.clearMessages() } }
-    LaunchedEffect(Unit) { ReminderNotificationWorker.schedulePeriodicChecks(context.applicationContext) }
+    val opsState by operationsViewModel.uiState.collectAsState()
     var route by rememberSaveable { mutableStateOf(Screen.Splash.name) }
     var history by rememberSaveable { mutableStateOf(listOf<String>()) }
     var selectedLand by rememberSaveable { mutableStateOf("plot-1") }
@@ -58,6 +55,9 @@ fun GreenFarmApp(store: FarmState? = null) {
     fun back() { route = history.lastOrNull() ?: Screen.Home.name; history = history.dropLast(1) }
     fun home() { history = emptyList(); route = Screen.Home.name }
     fun message(text: String) { Toast.makeText(context,text,Toast.LENGTH_SHORT).show() }
+    BindFarmStateToRoom(state = state, operationsViewModel = operationsViewModel)
+    LaunchedEffect(opsState.error, opsState.successMessage) { (opsState.error ?: opsState.successMessage)?.let { message(it); operationsViewModel.clearMessages() } }
+    LaunchedEffect(Unit) { ReminderNotificationWorker.schedulePeriodicChecks(context.applicationContext) }
     LaunchedEffect(plotState.error) {
         plotState.error?.let { message(it); plotViewModel.clearError() }
     }
@@ -141,7 +141,7 @@ fun GreenFarmApp(store: FarmState? = null) {
                         Screen.Profile -> ProfileScreen(state, ::back, operationsViewModel) { history=emptyList();route=Screen.Login.name }
                         Screen.More -> MoreScreen(state,::back,::go,::message)
                         Screen.Empty -> EmptyScreen(::back) { editing=false;go(Screen.AddLand) }
-                        Screen.Record -> RecordScreen(recordKind, state, ::back, plotState.plantings, plotState.crops, operationsViewModel) { state.save();back();message("Đã lưu hoạt động") }
+                        Screen.Record -> RecordScreen(recordKind, state, ::back, plotState.plantings, plotState.crops, operationsViewModel, roomLands) { state.save();back();message("Đã lưu hoạt động") }
                     }
                 }
             }

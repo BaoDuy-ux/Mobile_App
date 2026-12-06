@@ -54,7 +54,6 @@ class ReminderNotificationWorker(
             Result.success()
         } catch (e: Exception) {
             Result.retry()
-        } finally {
         }
     }
 
