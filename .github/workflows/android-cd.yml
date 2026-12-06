@@ -1,0 +1,138 @@
+name: Android CD
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: "Loại bản build cần đóng gói"
+        required: true
+        default: "release"
+        type: choice
+        options:
+          - release
+          - debug
+
+permissions:
+  contents: write
+
+jobs:
+  verify-before-release:
+    name: Verify Quality Gate (Static + Test + Lint)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      - name: Run check-code static rules
+        run: |
+          chmod +x .agents/skills/check-code/scripts/check_all.sh
+          bash .agents/skills/check-code/scripts/check_all.sh --static-only
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Run Compile, Unit Tests & Lint
+        run: ./gradlew :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin :app:testDebugUnitTest :app:lintDebug --no-daemon --stacktrace
+
+  package-and-release:
+    name: Package APK & Publish Release
+    needs: verify-before-release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Build Debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Build Release APK
+        if: github.event_name == 'push' || inputs.build_type == 'release'
+        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Sign Release APK (if keystore secrets are configured)
+        if: github.event_name == 'push' || inputs.build_type == 'release'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/*.apk dist/nong-san-xanh-debug.apk
+          UNSIGNED_APK=$(ls app/build/outputs/apk/release/*-unsigned.apk 2>/dev/null | head -n 1 || true)
+          if [ -n "${KEYSTORE_BASE64:-}" ] && [ -n "$UNSIGNED_APK" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > release.keystore
+            BUILD_TOOLS_DIR=$(ls -d "${ANDROID_HOME}"/build-tools/* | sort -V | tail -n 1)
+            "${BUILD_TOOLS_DIR}/zipalign" -v -p 4 "$UNSIGNED_APK" dist/aligned.apk
+            "${BUILD_TOOLS_DIR}/apksigner" sign \
+              --ks release.keystore \
+              --ks-pass "pass:${KEYSTORE_PASSWORD}" \
+              --ks-key-alias "${KEY_ALIAS}" \
+              --key-pass "pass:${KEY_PASSWORD}" \
+              --out dist/nong-san-xanh-release-signed.apk \
+              dist/aligned.apk
+            rm -f dist/aligned.apk release.keystore
+            echo "Signed release APK successfully."
+          elif [ -n "$UNSIGNED_APK" ]; then
+            cp "$UNSIGNED_APK" dist/nong-san-xanh-release-unsigned.apk
+            echo "Keystore secrets not configured; packaged unsigned release APK + debug APK."
+          fi
+
+      - name: Prepare Debug-only dist (manual debug dispatch)
+        if: github.event_name == 'workflow_dispatch' && inputs.build_type == 'debug'
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/*.apk dist/nong-san-xanh-debug.apk
+
+      - name: Upload Packaged APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: nong-san-xanh-release-artifacts-${{ github.ref_name }}
+          path: dist/*.apk
+          retention-days: 30
+
+      - name: Create GitHub Release for Version Tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: dist/*.apk
