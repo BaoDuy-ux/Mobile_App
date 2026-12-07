@@ -655,7 +655,11 @@ class FarmOperationsRepository(
             createdAt = existing?.createdAt ?: now,
             updatedAt = now
         )
-        userDao.insert(updated)
+        if (existing != null) {
+            userDao.update(updated)
+        } else {
+            userDao.insert(updated)
+        }
         return Outcome.Ok(updated)
     }
 
