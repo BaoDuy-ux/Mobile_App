@@ -36,14 +36,14 @@ fun ScreenGallery(screen: Screen,state: FarmState) {
             emptyList(), "1", {}, save = {})
         Screen.QuickAction -> QuickActionScreen({},{},{})
         Screen.Logs -> LogsScreen(state,{},{})
-        Screen.Report -> ReportScreen {}
+        Screen.Report -> ReportScreen(back = {})
         Screen.Inventory -> InventoryScreen(state,{})
         Screen.Reminders -> RemindersScreen(state,{})
         Screen.Settings -> SettingsScreen(state,{},{},{})
         Screen.Backup -> BackupScreen(state,{},{})
-        Screen.Profile -> ProfileScreen(state,{},{})
+        Screen.Profile -> ProfileScreen(state,{},logout={})
         Screen.More -> MoreScreen(state,{},{},{})
         Screen.Empty -> EmptyScreen({},{})
-        Screen.Record -> RecordScreen(0,state,{},{})
+        Screen.Record -> RecordScreen(0,state,{},saved={})
     }
 }

@@ -21,10 +21,10 @@ Các commit ngày `2026-11-18` (`5546d28` → `591979a`) được đẩy thẳng
 
 | Mức | Tệp & Vị trí | Lỗi cụ thể | Hướng xử lý | Phụ trách | Trạng thái |
 |---|---|---|---|---|---|
-| **P0** | `data/local/FarmFullDataLayer.kt` (dòng 406, 411, 435, 498, 570, 595, 612, 629, 646, 731, 749, 766, 767) | Gọi `clock.nowMillis()` nhưng `AppClock` chỉ khai báo `nowEpochMs()` | Đổi toàn bộ `clock.nowMillis()` → `clock.nowEpochMs()` | **Thiện** | [ ] Chưa sửa |
-| **P0** | `ui/GreenFarmApp.kt` (dòng 48–50, 60) | `val opsState = operationsViewModel.uiState` là `StateFlow` (thiếu `.collectAsState()`); gọi `message(it)` ở dòng 50 trước khi khai báo `fun message()` ở dòng 60 | Dùng `val opsState by operationsViewModel.uiState.collectAsState()` và đưa `fun message(...)` lên trước `LaunchedEffect` | **Thiện** | [ ] Chưa sửa |
-| **P0** | `ui/ActivityScreens.kt` (dòng 163) | Lỗi cú pháp `Tif (...) ... else ext(...)` do chèn `if` làm gãy lời gọi `Text(...)` | Viết lại `Text(if (hasRealReport && opsState != null) ... else ..., style = ..., modifier = ...)` | **Thiện** | [ ] Chưa sửa |
-| **P0** | `ui/ActivityScreens.kt` (dòng 256) | Truy cập `rem.done` không tồn tại trên `ReminderRow` (chỉ có `status: String`) | Truyền trực tiếp giá trị `it` từ `Checkbox(onCheckedChange = { checked -> ... toggleReminder(rem.id, checked) })` | **Thiện** | [ ] Chưa sửa |
+| **P0** | `data/local/FarmFullDataLayer.kt` (dòng 406, 411, 435, 498, 570, 595, 612, 629, 646, 731, 749, 766, 767) | Gọi `clock.nowMillis()` nhưng `AppClock` chỉ khai báo `nowEpochMs()` | Đổi toàn bộ `clock.nowMillis()` → `clock.nowEpochMs()` | **Thiện** | [x] Đã sửa |
+| **P0** | `ui/GreenFarmApp.kt` (dòng 48–50, 60) | `val opsState = operationsViewModel.uiState` là `StateFlow` (thiếu `.collectAsState()`); gọi `message(it)` ở dòng 50 trước khi khai báo `fun message()` ở dòng 60 | Dùng `val opsState by operationsViewModel.uiState.collectAsState()` và đưa `fun message(...)` lên trước `LaunchedEffect` | **Thiện** | [x] Đã sửa |
+| **P0** | `ui/ActivityScreens.kt` (dòng 163) | Lỗi cú pháp `Tif (...) ... else ext(...)` do chèn `if` làm gãy lời gọi `Text(...)` | Viết lại `Text(if (hasRealReport && opsState != null) ... else ..., style = ..., modifier = ...)` | **Thiện** | [x] Đã sửa |
+| **P0** | `ui/ActivityScreens.kt` (dòng 256) | Truy cập `rem.done` không tồn tại trên `ReminderRow` (chỉ có `status: String`) | Truyền trực tiếp giá trị `it` từ `Checkbox(onCheckedChange = { checked -> ... toggleReminder(rem.id, checked) })` | **Thiện** | [x] Đã sửa |
 
 ---
 
@@ -69,8 +69,8 @@ Các commit ngày `2026-11-18` (`5546d28` → `591979a`) được đẩy thẳng
 
 | Mã | Thành viên | Công việc cụ thể | Tệp liên quan | Tiêu chí hoàn thành (DoD) | Trạng thái |
 |---|---|---|---|---|---|
-| **S1-01** | **Thiện** | Sửa toàn bộ 4 lỗi biên dịch P0 trên `main` (`nowEpochMs`, `collectAsState`, `Text(...)`, `toggleReminder`) | `FarmFullDataLayer.kt`, `GreenFarmApp.kt`, `ActivityScreens.kt` | `./gradlew :app:compileDebugKotlin :app:assembleDebug` pass 100%, CI xanh | [ ] |
-| **S1-02** | **Thiện** | Chuẩn hóa trạng thái DB khớp ERD (`POSTED`/`VOID` cho Sale & Expense; `PENDING`/`DONE`/`CANCELLED` cho Reminder) và sửa mapping `FarmLog.kind` trong `BindFarmStateToRoom` | `FarmFullDataLayer.kt`, `FarmOperationsViewModel.kt` | Log thu hoạch/bán/chi phí/chăm sóc hiển thị đúng icon, màu, đơn vị và bộ lọc | [ ] |
+| **S1-01** | **Thiện** | Sửa toàn bộ 4 lỗi biên dịch P0 trên `main` (`nowEpochMs`, `collectAsState`, `Text(...)`, `toggleReminder`) | `FarmFullDataLayer.kt`, `GreenFarmApp.kt`, `ActivityScreens.kt` | `./gradlew :app:compileDebugKotlin :app:assembleDebug` pass 100%, CI xanh | [x] |
+| **S1-02** | **Thiện** | Chuẩn hóa trạng thái DB khớp ERD (`POSTED`/`VOID` cho Sale & Expense; `PENDING`/`DONE`/`CANCELLED` cho Reminder) và sửa mapping `FarmLog.kind` trong `BindFarmStateToRoom` | `FarmFullDataLayer.kt`, `FarmOperationsViewModel.kt` | Log thu hoạch/bán/chi phí/chăm sóc hiển thị đúng icon, màu, đơn vị và bộ lọc | [x] |
 | **S1-03** | **Duy** | Sửa lỗi nested `database.withTransaction` trong `LandPlotRepository.updatePlot`; cấu hình `ksp { arg("room.schemaLocation", "$projectDir/schemas") }` và chuyển `work-runtime-ktx` vào `libs.versions.toml` | `LandPlotRepository.kt`, `app/build.gradle.kts`, `gradle/libs.versions.toml` | Không còn cảnh báo Room schema export; dependency quản lý tập trung qua Version Catalog | [ ] |
 | **S1-04** | **Duy** | Dọn dẹp hoặc phân tách rõ mã khung thừa (`feature/*Template.kt`, `data/local/demo/*`, `recovery/*`) để tránh nhầm lẫn khi phát triển | `feature/*Template.kt`, `data/local/demo/*`, `docs/PROJECT-STRUCTURE.md` | Cấu trúc thư mục sạch, `FarmRepositoryTemplateTest` được thay/cập nhật tương ứng | [ ] |
 | **S1-05** | **Minh** | Kiểm thử toàn bộ pipeline GitHub Actions (`android-ci.yml`, `android-cd.yml`) và chạy thử skill `check-code` trên máy; hướng dẫn Duy và Thiện cách dùng trước khi push | `.github/workflows/*`, `.agents/skills/check-code/*` | PR thử nghiệm chạy xanh đầy đủ các job CI và sinh artifact APK Debug | [ ] |

@@ -2,8 +2,10 @@ package com.example.agriculture_management.ui
 
 import android.app.DatePickerDialog
 import android.content.Intent
-import android.net.Uri
+import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
+import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -91,10 +93,17 @@ fun LandImage(land: Land, modifier: Modifier) {
     val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null,land.photo) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             if(land.photo.isBlank()) null else runCatching {
-                ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver,Uri.parse(land.photo))) { decoder, info, _ ->
-                    val scale = minOf(1f, 1000f/info.size.width)
-                    decoder.setTargetSize((info.size.width*scale).toInt().coerceAtLeast(1),(info.size.height*scale).toInt().coerceAtLeast(1))
-                }.asImageBitmap()
+                val uri = Uri.parse(land.photo)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
+                        val scale = minOf(1f, 1000f/info.size.width)
+                        decoder.setTargetSize((info.size.width*scale).toInt().coerceAtLeast(1),(info.size.height*scale).toInt().coerceAtLeast(1))
+                    }.asImageBitmap()
+                } else {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                    }
+                }
             }.getOrNull()
         }
     }

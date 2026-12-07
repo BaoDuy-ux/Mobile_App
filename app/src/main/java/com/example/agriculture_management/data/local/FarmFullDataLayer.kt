@@ -28,6 +28,25 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+object FarmRecordStatus {
+    const val POSTED = "POSTED"
+    const val VOID = "VOID"
+    const val PENDING = "PENDING"
+    const val DONE = "DONE"
+    const val CANCELLED = "CANCELLED"
+
+    fun normalizeFinancial(status: String?): String = when (status?.trim()?.uppercase()) {
+        VOID, "VOIDED" -> VOID
+        else -> POSTED
+    }
+
+    fun normalizeReminder(status: String?): String = when (status?.trim()?.uppercase()) {
+        DONE, "COMPLETED" -> DONE
+        CANCELLED -> CANCELLED
+        else -> PENDING
+    }
+}
+
 data class ActivityRecordRow(
     val id: String,
     val plantingId: String,
@@ -188,7 +207,7 @@ interface FinanceDao {
     @Query("SELECT * FROM expenses WHERE farmId = :farmId ORDER BY paidAt DESC")
     fun observeExpenses(farmId: String): Flow<List<ExpenseEntity>>
 
-    @Query("UPDATE sales SET status = 'VOIDED', voidedAt = :voidedAt WHERE id = :saleId")
+    @Query("UPDATE sales SET status = 'VOID', voidedAt = :voidedAt WHERE id = :saleId")
     suspend fun voidSale(saleId: String, voidedAt: Long)
 
     @Query("SELECT * FROM sales ORDER BY soldAt DESC")
@@ -217,7 +236,7 @@ interface ReminderDao {
         LEFT JOIN plantings p ON p.id = r.plantingId
         LEFT JOIN plots pl ON pl.id = p.plotId
         WHERE r.farmId = :farmId
-        ORDER BY CASE WHEN r.status = 'COMPLETED' THEN 1 ELSE 0 END ASC, r.dueAt ASC
+        ORDER BY CASE WHEN r.status = 'DONE' THEN 1 ELSE 0 END ASC, r.dueAt ASC
         """
     )
     fun observeReminders(farmId: String): Flow<List<ReminderRow>>
@@ -225,7 +244,7 @@ interface ReminderDao {
     @Query(
         """
         SELECT * FROM reminders
-        WHERE status != 'COMPLETED' AND dueAt <= :deadlineMillis
+        WHERE status = 'PENDING' AND dueAt <= :deadlineMillis
         ORDER BY dueAt ASC
         """
     )
@@ -237,7 +256,7 @@ interface ReminderDao {
     @Query(
         """
         UPDATE reminders
-        SET status = CASE WHEN :completed THEN 'COMPLETED' ELSE 'PENDING' END,
+        SET status = CASE WHEN :completed THEN 'DONE' ELSE 'PENDING' END,
             completedAt = :completedAt,
             updatedAt = :updatedAt
         WHERE id = :reminderId
@@ -259,10 +278,10 @@ interface ReminderDao {
 
 @Dao
 interface ReportDao {
-    @Query("SELECT COALESCE(SUM(totalVnd), 0) FROM sales WHERE farmId = :farmId AND status = 'COMPLETED'")
+    @Query("SELECT COALESCE(SUM(totalVnd), 0) FROM sales WHERE farmId = :farmId AND status = 'POSTED'")
     fun observeTotalRevenue(farmId: String): Flow<Long>
 
-    @Query("SELECT COALESCE(SUM(amountVnd), 0) FROM expenses WHERE farmId = :farmId AND status = 'PAID'")
+    @Query("SELECT COALESCE(SUM(amountVnd), 0) FROM expenses WHERE farmId = :farmId AND status = 'POSTED'")
     fun observeTotalExpense(farmId: String): Flow<Long>
 
     @Query(
@@ -280,7 +299,7 @@ interface ReportDao {
         """
         SELECT category, COALESCE(SUM(amountVnd), 0) AS totalVnd
         FROM expenses
-        WHERE farmId = :farmId AND status = 'PAID'
+        WHERE farmId = :farmId AND status = 'POSTED'
         GROUP BY category
         ORDER BY totalVnd DESC
         """
@@ -303,10 +322,10 @@ interface ReportDao {
 
     @Query(
         """
-        SELECT strftime('%Y-%m', soldAt / 1000, 'unixepoch', 'localtime') AS yearMonth,
+        SELECT COALESCE(strftime('%Y-%m', soldAt / 1000, 'unixepoch', 'localtime'), '') AS yearMonth,
                COALESCE(SUM(totalVnd), 0) AS totalVnd
         FROM sales
-        WHERE farmId = :farmId AND status = 'COMPLETED'
+        WHERE farmId = :farmId AND status = 'POSTED'
         GROUP BY yearMonth
         ORDER BY yearMonth DESC
         LIMIT 6
@@ -316,10 +335,10 @@ interface ReportDao {
 
     @Query(
         """
-        SELECT strftime('%Y-%m', paidAt / 1000, 'unixepoch', 'localtime') AS yearMonth,
+        SELECT COALESCE(strftime('%Y-%m', paidAt / 1000, 'unixepoch', 'localtime'), '') AS yearMonth,
                COALESCE(SUM(amountVnd), 0) AS totalVnd
         FROM expenses
-        WHERE farmId = :farmId AND status = 'PAID'
+        WHERE farmId = :farmId AND status = 'POSTED'
         GROUP BY yearMonth
         ORDER BY yearMonth DESC
         LIMIT 6
@@ -403,12 +422,12 @@ class FarmOperationsRepository(
         type: String,
         title: String,
         note: String,
-        performedAt: Long = clock.nowMillis()
+        performedAt: Long = clock.nowEpochMs()
     ): Outcome<ActivityEntity> {
         if (title.isBlank()) {
             return Outcome.Rejected(listOf("Tiêu đề công việc không được để trống"))
         }
-        val now = clock.nowMillis()
+        val now = clock.nowEpochMs()
         val entity = ActivityEntity(
             id = EntityId.new("act").value,
             plantingId = plantingId,
@@ -432,7 +451,7 @@ class FarmOperationsRepository(
         if (quantityKg <= 0) {
             return Outcome.Rejected(listOf("Sản lượng thu hoạch phải lớn hơn 0 kg"))
         }
-        val now = clock.nowMillis()
+        val now = clock.nowEpochMs()
         val quantityGrams = quantityKg.toLong() * 1000L
         val dateCode = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(now))
         val harvest = HarvestEntity(
@@ -495,7 +514,7 @@ class FarmOperationsRepository(
             return Outcome.Rejected(listOf("Số tiền bán không hợp lệ"))
         }
         val requiredGrams = quantityKg.toLong() * 1000L
-        val now = clock.nowMillis()
+        val now = clock.nowEpochMs()
 
         return database.withTransaction {
             val availableLots = inventoryDao.findAvailableLotsFifo(farmId, cropName)
@@ -512,7 +531,7 @@ class FarmOperationsRepository(
                 farmId = farmId,
                 customerName = customerName.trim().ifBlank { "Khách lẻ" },
                 soldAt = now,
-                status = "COMPLETED",
+                status = FarmRecordStatus.POSTED,
                 totalVnd = totalAmountVnd,
                 voidedAt = null,
                 createdAt = now
@@ -567,7 +586,7 @@ class FarmOperationsRepository(
         if (amountVnd <= 0L) {
             return Outcome.Rejected(listOf("Số tiền chi phí phải lớn hơn 0 đ"))
         }
-        val now = clock.nowMillis()
+        val now = clock.nowEpochMs()
         val expense = ExpenseEntity(
             id = EntityId.new("exp").value,
             farmId = farmId,
@@ -576,7 +595,7 @@ class FarmOperationsRepository(
             description = description.trim(),
             amountVnd = amountVnd,
             paidAt = now,
-            status = "PAID",
+            status = FarmRecordStatus.POSTED,
             createdAt = now
         )
         financeDao.insertExpense(expense)
@@ -592,7 +611,7 @@ class FarmOperationsRepository(
         if (title.isBlank()) {
             return Outcome.Rejected(listOf("Nội dung nhắc việc không được để trống"))
         }
-        val now = clock.nowMillis()
+        val now = clock.nowEpochMs()
         val entity = ReminderEntity(
             id = EntityId.new("rem").value,
             farmId = farmId,
@@ -600,7 +619,7 @@ class FarmOperationsRepository(
             title = title.trim(),
             dueAt = dueAtMillis,
             completedAt = null,
-            status = "PENDING",
+            status = FarmRecordStatus.PENDING,
             createdAt = now,
             updatedAt = now
         )
@@ -609,7 +628,7 @@ class FarmOperationsRepository(
     }
 
     suspend fun toggleReminderCompleted(reminderId: String, completed: Boolean) {
-        val now = clock.nowMillis()
+        val now = clock.nowEpochMs()
         reminderDao.setCompleted(
             reminderId = reminderId,
             completed = completed,
@@ -626,7 +645,7 @@ class FarmOperationsRepository(
         if (displayName.isBlank()) {
             return Outcome.Rejected(listOf("Họ và tên không được để trống"))
         }
-        val now = clock.nowMillis()
+        val now = clock.nowEpochMs()
         val existing = userDao.findById(userId)
         val updated = UserEntity(
             id = userId,
@@ -643,7 +662,7 @@ class FarmOperationsRepository(
     suspend fun exportFullBackupJson(): String {
         val root = JSONObject()
         root.put("version", 3)
-        root.put("exportedAt", clock.nowMillis())
+        root.put("exportedAt", clock.nowEpochMs())
 
         val activitiesArray = JSONArray()
         for (a in activityDao.listAll()) {
@@ -728,7 +747,7 @@ class FarmOperationsRepository(
                                 title = o.getString("title"),
                                 performedAt = o.getLong("performedAt"),
                                 note = o.optString("note", ""),
-                                createdAt = o.optLong("createdAt", clock.nowMillis())
+                                createdAt = o.optLong("createdAt", clock.nowEpochMs())
                             )
                         )
                     }
@@ -745,8 +764,8 @@ class FarmOperationsRepository(
                                 description = o.getString("description"),
                                 amountVnd = o.getLong("amountVnd"),
                                 paidAt = o.getLong("paidAt"),
-                                status = o.optString("status", "PAID"),
-                                createdAt = o.optLong("createdAt", clock.nowMillis())
+                                status = FarmRecordStatus.normalizeFinancial(o.optString("status", FarmRecordStatus.POSTED)),
+                                createdAt = o.optLong("createdAt", clock.nowEpochMs())
                             )
                         )
                     }
@@ -762,9 +781,9 @@ class FarmOperationsRepository(
                                 title = o.getString("title"),
                                 dueAt = o.getLong("dueAt"),
                                 completedAt = if (o.isNull("completedAt")) null else o.optLong("completedAt"),
-                                status = o.optString("status", "PENDING"),
-                                createdAt = o.optLong("createdAt", clock.nowMillis()),
-                                updatedAt = o.optLong("updatedAt", clock.nowMillis())
+                                status = FarmRecordStatus.normalizeReminder(o.optString("status", FarmRecordStatus.PENDING)),
+                                createdAt = o.optLong("createdAt", clock.nowEpochMs()),
+                                updatedAt = o.optLong("updatedAt", clock.nowEpochMs())
                             )
                         )
                     }

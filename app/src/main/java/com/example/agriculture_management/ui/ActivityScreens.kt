@@ -30,7 +30,8 @@ import java.time.format.DateTimeFormatter
 import com.example.agriculture_management.domain.model.CropOption
 import com.example.agriculture_management.domain.model.PlantingSummary
 import com.example.agriculture_management.feature.operations.FarmOperationsViewModel
-import java.text.SimpleDateFormat
+import java.text.NumberFormat
+import java.util.Locale
 import androidx.compose.runtime.collectAsState
 
 private val activityColors=listOf(Forest,Coral,Violet,Color(0xFF63A28A),Color(0xFF5C9EA0))
@@ -91,15 +92,16 @@ fun LogsScreen(state: FarmState,back:()->Unit,add:()->Unit) {
 }
 
 @Composable
-fun RecordScreen(kind: Int,state: FarmState,back:()->Unit,plantings: List<PlantingSummary> = emptyList(), crops: List<CropOption> = emptyList(), operationsViewModel: FarmOperationsViewModel? = null, saved:()->Unit) {
-    var land by rememberSaveable { mutableStateOf(state.lands.firstOrNull()?.name ?: "") }
+fun RecordScreen(kind: Int,state: FarmState,back:()->Unit,plantings: List<PlantingSummary> = emptyList(), crops: List<CropOption> = emptyList(), operationsViewModel: FarmOperationsViewModel? = null, lands: List<Land> = state.lands, saved:()->Unit) {
+    val availableLands = lands.ifEmpty { state.lands }
+    var land by rememberSaveable { mutableStateOf(availableLands.firstOrNull()?.name ?: "") }
     var crop by rememberSaveable { mutableStateOf("Rau cải") }
     var title by rememberSaveable { mutableStateOf("") }
     var amount by rememberSaveable { mutableStateOf("") }
     var date by rememberSaveable { mutableStateOf(today()) }
     var error by rememberSaveable { mutableStateOf("") }
     Page(listOf("Ghi nhận thu hoạch","Ghi nhận bán hàng","Thêm chi phí","Ghi nhật ký")[kind],back) {
-        ChooseField("Thửa đất",state.lands.map { it.name },land) { land=it }
+        ChooseField("Thửa đất",availableLands.map { it.name },land) { land=it }
         if(kind<2) ChooseField("Nông sản",cropNames,crop) { crop=it }
         if(kind>=2) Field("Nội dung",title,{title=it},if(kind==2) "Ví dụ: Mua phân hữu cơ" else "Ví dụ: Tưới nước")
         if(kind<3) Field(if(kind==2) "Số tiền (đ)" else "Khối lượng (kg)",amount,{amount=it},"Nhập số lượng",keyboardType=KeyboardType.Number)
@@ -123,9 +125,10 @@ fun RecordScreen(kind: Int,state: FarmState,back:()->Unit,plantings: List<Planti
                     }
                     if (operationsViewModel != null) {
                         val landName = land
+                        val selectedPlotId = availableLands.firstOrNull { it.name == landName }?.id
                         val qty = quantity
                         val detail = title.trim()
-                        val matchedPlanting = plantings.firstOrNull { it.plotName == landName && (kind >= 2 || it.cropName == crop) } ?: plantings.firstOrNull { it.plotName == landName }
+                        val matchedPlanting = plantings.firstOrNull { it.plotId == selectedPlotId && (kind >= 2 || it.cropName == crop) } ?: plantings.firstOrNull { it.plotId == selectedPlotId }
                         val matchedCropId = matchedPlanting?.cropId ?: crops.firstOrNull { it.name == crop }?.id
                         when (kind) {
                             0 -> if (matchedPlanting != null && matchedCropId != null) operationsViewModel.recordHarvest(plantingId = matchedPlanting.id, cropId = matchedCropId, quantityKg = qty, note = "$landName • $date")
@@ -160,7 +163,20 @@ fun ReportScreen(back:()->Unit, operationsViewModel: FarmOperationsViewModel? = 
         Tabs(listOf("Sản lượng","Doanh thu","Chi phí"),tab) { tab=it };Spacer(Modifier.height(17.dp))
         FarmCard {
             Text(listOf("Tổng sản lượng","Tổng doanh thu","Tổng chi phí")[tab],color=Muted)
-            Tif (hasRealReport && opsState != null) when(tab) { 0 -> "${opsState.report.totalHarvestKg.toInt()} kg"; 1 -> "${opsState.report.totalRevenueVnd} đ"; else -> "${opsState.report.totalExpenseVnd} đ" } else ext(when(tab) {0->if(current) "130 kg" else "116 kg";1->if(current) "900.000 đ" else "800.000 đ";else->if(current) "250.000 đ" else "280.000 đ"},style=MaterialTheme.typography.headlineLarge,modifier=Modifier.padding(vertical=6.dp))
+            val vndFormatter = remember { NumberFormat.getIntegerInstance(Locale.forLanguageTag("vi-VN")) }
+            Text(
+                if (hasRealReport && opsState != null) when (tab) {
+                    0 -> "${opsState.report.totalHarvestKg.toInt()} kg"
+                    1 -> "${vndFormatter.format(opsState.report.totalRevenueVnd)} đ"
+                    else -> "${vndFormatter.format(opsState.report.totalExpenseVnd)} đ"
+                } else when (tab) {
+                    0 -> if (current) "130 kg" else "116 kg"
+                    1 -> if (current) "900.000 đ" else "800.000 đ"
+                    else -> if (current) "250.000 đ" else "280.000 đ"
+                },
+                style = MaterialTheme.typography.headlineLarge,
+                modifier = Modifier.padding(vertical = 6.dp)
+            )
             Text(if(!current) "Dữ liệu minh họa trong tháng" else if(tab==2) "↘ 10,7% so với tháng trước" else if(tab==1) "↗ 12,5% so với tháng trước" else "↗ 12% so với tháng trước",color=Forest,fontSize=12.sp)
             Text(if(tab==0) "Đơn vị: kg" else "Đơn vị: nghìn đồng",fontSize=10.sp,color=Muted,modifier=Modifier.padding(top=10.dp))
             Spacer(Modifier.height(24.dp))
@@ -253,7 +269,7 @@ fun RemindersScreen(state: FarmState,back:()->Unit, operationsViewModel: FarmOpe
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         IconTile(when { r.title.contains("Tưới")->Icons.Outlined.WaterDrop;r.title.contains("Thu")->Icons.Outlined.Eco;else->Icons.Outlined.NotificationsNone },if(r.done) Muted else Forest)
                         Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)) { Text(r.title,fontWeight=FontWeight.Medium);Text(r.land,color=Muted,fontSize=12.sp);Text(r.date,color=Muted,fontSize=11.sp) }
-                        Checkbox(checked=r.done,onCheckedChange={state.reminders[index]=r.copy(done=it);state.save();opsState?.reminders?.firstOrNull { rem -> rem.title == r.title }?.let { rem -> operationsViewModel?.toggleReminder(rem.id, !rem.done) }},modifier=Modifier.semantics { contentDescription="Hoàn thành ${r.title}" })
+                        Checkbox(checked=r.done,onCheckedChange={checked -> state.reminders[index]=r.copy(done=checked);state.save();opsState?.reminders?.firstOrNull { rem -> rem.title == r.title }?.let { rem -> operationsViewModel?.toggleReminder(rem.id, checked) }},modifier=Modifier.semantics { contentDescription="Hoàn thành ${r.title}" })
                     }
                 };Spacer(Modifier.height(12.dp))
             }

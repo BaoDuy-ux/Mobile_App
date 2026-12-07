@@ -48,7 +48,7 @@ class ComposeFlowTest {
 
     @Test fun saleCannotExceedAvailableStock() {
         var saved=false
-        compose.setContent { FarmTheme { RecordScreen(1,state,{},{saved=true}) } }
+        compose.setContent { FarmTheme { RecordScreen(1,state,{},saved={saved=true}) } }
         compose.onNodeWithText("Nhập số lượng").performTextInput("100")
         compose.onNodeWithText("Lưu hoạt động").performScrollTo().performClick()
         compose.onNodeWithText("Kho chỉ còn 35 kg Rau cải.").assertExists()
