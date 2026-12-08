@@ -40,6 +40,11 @@ class LandPlotRepository(
             rows.map { it.toDomain() }
         }
 
+    fun observeArchivedPlots(farmId: String): Flow<List<LandPlot>> =
+        dao.observeArchivedPlots(farmId).map { rows ->
+            rows.map { it.toDomain() }
+        }
+
     suspend fun createPlot(
         farmId: String,
         name: String,
@@ -48,17 +53,7 @@ class LandPlotRepository(
         note: String,
         photoUri: String?
     ): Result<LandPlot> {
-        if (name.isBlank()) {
-            return Result.failure(
-                IllegalArgumentException("Tên thửa đất không được rỗng")
-            )
-        }
-
-        if (areaM2 <= 0) {
-            return Result.failure(
-                IllegalArgumentException("Diện tích phải lớn hơn 0")
-            )
-        }
+        validatePlotInput(name, areaM2)?.let { return Result.failure(it) }
 
         val now = clock.nowEpochMs()
 
@@ -80,14 +75,7 @@ class LandPlotRepository(
     }
 
     suspend fun updatePlot(plot: LandPlot): Result<Unit> {
-        if (plot.name.isBlank()) return Result.failure(IllegalArgumentException("Tên thửa đất không được rỗng"))
-        if (plot.areaM2 <= 0) return Result.failure(IllegalArgumentException("Diện tích phải lớn hơn 0"))
-        database.withTransaction {
-            val current = requireNotNull(dao.findById(plot.id)) { "Thửa đất không tồn tại hoặc đã được ẩn." }
-            require(current.farmId == plot.farmId) { "Không thể chuyển thửa đất sang nông trại khác." }
-            require(Math.multiplyExact(plot.areaM2, 100L) >= database.plantingDao().occupiedArea(plot.id)) {
-                "Diện tích không thể nhỏ hơn phần đã dành cho các vụ trồng."
-            }
+        validatePlotInput(plot.name, plot.areaM2)?.let { return Result.failure(it) }
         database.withTransaction {
             val current = requireNotNull(dao.findById(plot.id)) { "Thửa đất không tồn tại hoặc đã được ẩn." }
             require(current.farmId == plot.farmId) { "Không thể chuyển thửa đất sang nông trại khác." }
@@ -96,17 +84,47 @@ class LandPlotRepository(
             }
             dao.update(plot.toEntity().copy(updatedAt = clock.nowEpochMs()))
         }
-        }
         return Result.success(Unit)
     }
 
-    suspend fun archivePlot(plotId: String) {
-        dao.archive(plotId, clock.nowEpochMs())
+    suspend fun archivePlot(plotId: String): Result<Unit> = try {
+        database.withTransaction {
+            requireNotNull(dao.findById(plotId)) { "Thửa đất không tồn tại hoặc đã được lưu trữ." }
+            val activeCount = database.plantingDao().countActiveForPlot(plotId)
+            require(activeCount == 0) {
+                "Thửa đất vẫn còn $activeCount vụ trồng đang hoạt động. Vui lòng hoàn thành hoặc hủy vụ trước khi lưu trữ."
+            }
+            dao.archive(plotId, clock.nowEpochMs())
+        }
+        Result.success(Unit)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    suspend fun restorePlot(plotId: String): Result<Unit> = try {
+        database.withTransaction {
+            val current = requireNotNull(dao.findAnyById(plotId)) { "Không tìm thấy thửa đất cần khôi phục." }
+            require(current.archived) { "Thửa đất này đang hoạt động." }
+            dao.unarchive(plotId, clock.nowEpochMs())
+        }
+        Result.success(Unit)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 
     companion object {
         const val DEFAULT_USER_ID = "local-user"
         const val DEFAULT_FARM_ID = "default-farm"
+
+        internal fun validatePlotInput(name: String, areaM2: Long): IllegalArgumentException? = when {
+            name.isBlank() -> IllegalArgumentException("Tên thửa đất không được rỗng")
+            areaM2 <= 0 -> IllegalArgumentException("Diện tích phải lớn hơn 0")
+            else -> null
+        }
     }
 }
 

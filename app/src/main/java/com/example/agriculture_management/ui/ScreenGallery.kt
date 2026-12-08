@@ -17,7 +17,7 @@ class FarmScreenPreviewProvider : PreviewParameterProvider<Screen> {
 @Composable
 fun FarmScreenPreview(@PreviewParameter(FarmScreenPreviewProvider::class) screen: Screen) {
     val context=LocalContext.current
-    val state=remember { FarmState(context,"green_farm_preview") }
+    val state=remember { FarmState(context,"green_farm_preview", seedPreview = true) }
     FarmTheme { Surface(color=Cream) { ScreenGallery(screen,state) } }
 }
 
@@ -31,11 +31,12 @@ fun ScreenGallery(screen: Screen,state: FarmState) {
         Screen.Lands -> LandListScreen(state,{},{},{})
         Screen.LandDetail -> LandDetailScreen(state.lands.first(),state,{},{},{})
         Screen.AddLand -> AddLandScreen(null,{},{})
+        Screen.Crops -> CropsScreen(cropNames.map { com.example.agriculture_management.domain.model.CropOption(it, "preview", it) }, back = {}, onCreateCrop = { _, _, _, _, _ -> }, onUpdateCrop = { _, _, _, _, _, _ -> }, onArchiveCrop = {})
         Screen.AddPlanting -> AddPlantingScreen(state.lands,
             cropNames.map { com.example.agriculture_management.domain.model.CropOption(it, "preview", it) },
             emptyList(), "1", {}, save = {})
         Screen.QuickAction -> QuickActionScreen({},{},{})
-        Screen.Logs -> LogsScreen(state,{},{})
+        Screen.Logs -> LogsScreen(state, {}, add = {})
         Screen.Report -> ReportScreen(back = {})
         Screen.Inventory -> InventoryScreen(state,{})
         Screen.Reminders -> RemindersScreen(state,{})

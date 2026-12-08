@@ -14,7 +14,9 @@ import com.example.agriculture_management.data.local.CropInventoryBalanceRow
 import com.example.agriculture_management.data.local.FarmOperationsRepository
 import com.example.agriculture_management.data.local.FarmRecordStatus
 import com.example.agriculture_management.data.local.FarmReportSummary
+import com.example.agriculture_management.data.local.HarvestRecordRow
 import com.example.agriculture_management.data.local.ReminderRow
+import com.example.agriculture_management.data.local.StockLotDetailRow
 import com.example.agriculture_management.data.local.entity.ExpenseEntity
 import com.example.agriculture_management.data.local.entity.SaleEntity
 import com.example.agriculture_management.data.repository.LandPlotRepository
@@ -35,7 +37,9 @@ import java.util.Locale
 
 data class FarmOperationsUiState(
     val activities: List<ActivityRecordRow> = emptyList(),
+    val harvests: List<HarvestRecordRow> = emptyList(),
     val inventory: List<CropInventoryBalanceRow> = emptyList(),
+    val stockLots: List<StockLotDetailRow> = emptyList(),
     val sales: List<SaleEntity> = emptyList(),
     val expenses: List<ExpenseEntity> = emptyList(),
     val reminders: List<ReminderRow> = emptyList(),
@@ -64,9 +68,13 @@ class FarmOperationsViewModel(
             try {
                 val primaryFlow = combine(
                     repository.observeActivities(farmId),
+                    repository.observeHarvests(farmId),
                     repository.observeInventory(farmId),
+                    repository.observeStockLots(farmId),
                     repository.observeSales(farmId)
-                ) { acts, inv, sales -> Triple(acts, inv, sales) }
+                ) { acts, harvs, inv, lots, sales ->
+                    arrayOf(acts, harvs, inv, lots, sales)
+                }
 
                 val secondaryFlow = combine(
                     repository.observeExpenses(farmId),
@@ -74,11 +82,14 @@ class FarmOperationsViewModel(
                     repository.observeReportSummary(farmId)
                 ) { exps, rems, rep -> Triple(exps, rems, rep) }
 
-                combine(primaryFlow, secondaryFlow) { (acts, inv, sales), (exps, rems, rep) ->
+                combine(primaryFlow, secondaryFlow) { primary, (exps, rems, rep) ->
+                    @Suppress("UNCHECKED_CAST")
                     _uiState.value.copy(
-                        activities = acts,
-                        inventory = inv,
-                        sales = sales,
+                        activities = primary[0] as List<ActivityRecordRow>,
+                        harvests = primary[1] as List<HarvestRecordRow>,
+                        inventory = primary[2] as List<CropInventoryBalanceRow>,
+                        stockLots = primary[3] as List<StockLotDetailRow>,
+                        sales = primary[4] as List<SaleEntity>,
                         expenses = exps,
                         reminders = rems,
                         report = rep,
@@ -160,6 +171,49 @@ class FarmOperationsViewModel(
         )
     }
 
+    fun voidSale(saleId: String, onSuccess: () -> Unit = {}) = executeMutation(onSuccess) {
+        repository.voidSaleAndRestoreStock(saleId)
+    }
+
+    fun voidExpense(expenseId: String, onSuccess: () -> Unit = {}) = executeMutation(onSuccess) {
+        repository.voidExpense(expenseId)
+    }
+
+    fun updateCareActivity(
+        activityId: String,
+        type: String,
+        title: String,
+        note: String,
+        performedAt: Long? = null,
+        onSuccess: () -> Unit = {}
+    ) = executeMutation(onSuccess) {
+        repository.updateCareActivity(
+            activityId = activityId,
+            type = type,
+            title = title,
+            note = note,
+            performedAt = performedAt
+        )
+    }
+
+    fun deleteCareActivity(activityId: String, onSuccess: () -> Unit = {}) = executeMutation(onSuccess) {
+        repository.deleteCareActivity(activityId)
+    }
+
+    fun adjustStock(
+        cropId: String,
+        targetKg: Int,
+        reason: String = "Điều chỉnh tồn kho",
+        onSuccess: () -> Unit = {}
+    ) = executeMutation(onSuccess) {
+        repository.adjustStockToKg(
+            farmId = farmId,
+            cropId = cropId,
+            targetKg = targetKg,
+            reason = reason
+        )
+    }
+
     fun addReminder(
         plantingId: String? = null,
         title: String,
@@ -178,6 +232,25 @@ class FarmOperationsViewModel(
         viewModelScope.launch {
             repository.toggleReminderCompleted(reminderId, completed)
         }
+    }
+
+    fun updateReminder(
+        reminderId: String,
+        plantingId: String?,
+        title: String,
+        dueAtMillis: Long,
+        onSuccess: () -> Unit = {}
+    ) = executeMutation(onSuccess) {
+        repository.updateReminder(
+            reminderId = reminderId,
+            plantingId = plantingId,
+            title = title,
+            dueAtMillis = dueAtMillis
+        )
+    }
+
+    fun deleteReminder(reminderId: String, onSuccess: () -> Unit = {}) = executeMutation(onSuccess) {
+        repository.deleteReminder(reminderId)
     }
 
     fun updateProfile(displayName: String, email: String, onSuccess: () -> Unit = {}) =
@@ -273,28 +346,44 @@ fun BindFarmStateToRoom(
     val dateFormatter = remember { SimpleDateFormat("dd/MM/yyyy", Locale.forLanguageTag("vi-VN")) }
 
     LaunchedEffect(opsState.inventory) {
-        if (opsState.inventory.isNotEmpty()) {
-            state.products.clear()
-            state.products.addAll(
-                opsState.inventory.map { item ->
-                    Product(name = item.cropName, quantity = item.totalKg)
-                }
-            )
-        }
+        state.products.clear()
+        state.products.addAll(
+            opsState.inventory.map { item ->
+                Product(name = item.cropName, quantity = item.totalKg)
+            }
+        )
     }
 
-    LaunchedEffect(opsState.activities, opsState.sales, opsState.expenses) {
+    LaunchedEffect(opsState.activities, opsState.harvests, opsState.sales, opsState.expenses) {
         val mergedLogs = mutableListOf<Pair<Long, FarmLog>>()
 
-        opsState.activities.forEach { act ->
-            val kind = activityTypeToFarmLogKind(act.type)
-            mergedLogs += act.performedAt to FarmLog(
-                title = act.title,
-                detail = "${act.plotName} • ${act.cropName}" +
-                    if (act.note.isNotBlank()) " — ${act.note}" else "",
-                date = dateFormatter.format(Date(act.performedAt)),
-                kind = kind,
-                amount = 0
+        opsState.activities
+            .filterNot { it.type.equals("HARVEST", ignoreCase = true) }
+            .forEach { act ->
+                val kind = activityTypeToFarmLogKind(act.type)
+                mergedLogs += act.performedAt to FarmLog(
+                    title = act.title,
+                    detail = "${act.plotName} • ${act.cropName}" +
+                        if (act.note.isNotBlank()) " — ${act.note}" else "",
+                    date = dateFormatter.format(Date(act.performedAt)),
+                    kind = kind,
+                    amount = 0,
+                    plotId = act.plotId,
+                    sourceId = act.id,
+                    activityType = act.type,
+                    activityNote = act.note,
+                    activityPerformedAt = act.performedAt,
+                    canEditCare = true
+                )
+            }
+
+        opsState.harvests.forEach { harv ->
+            mergedLogs += harv.harvestedAt to FarmLog(
+                title = "Thu hoạch ${harv.cropName.lowercase()}",
+                detail = harv.plotName + if (harv.note.isNotBlank()) " • ${harv.note}" else "",
+                date = dateFormatter.format(Date(harv.harvestedAt)),
+                kind = 0,
+                amount = (harv.quantityGrams / 1000L).toInt()
             )
         }
 
@@ -319,26 +408,22 @@ fun BindFarmStateToRoom(
             )
         }
 
-        if (mergedLogs.isNotEmpty()) {
-            val sorted = mergedLogs.sortedByDescending { it.first }.map { it.second }
-            state.logs.clear()
-            state.logs.addAll(sorted)
-        }
+        val sorted = mergedLogs.sortedByDescending { it.first }.map { it.second }
+        state.logs.clear()
+        state.logs.addAll(sorted)
     }
 
     LaunchedEffect(opsState.reminders) {
-        if (opsState.reminders.isNotEmpty()) {
-            state.reminders.clear()
-            state.reminders.addAll(
-                opsState.reminders.map { rem ->
-                    Reminder(
-                        title = rem.title,
-                        land = rem.plotName ?: "Toàn nông trại",
-                        date = dateFormatter.format(Date(rem.dueAt)),
-                        done = rem.status == FarmRecordStatus.DONE
-                    )
-                }
-            )
-        }
+        state.reminders.clear()
+        state.reminders.addAll(
+            opsState.reminders.map { rem ->
+                Reminder(
+                    title = rem.title,
+                    land = rem.plotName ?: "Toàn nông trại",
+                    date = dateFormatter.format(Date(rem.dueAt)),
+                    done = rem.status == FarmRecordStatus.DONE
+                )
+            }
+        )
     }
 }

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path
+        name="crop_images"
+        path="crop_images/" />
+    <files-path
+        name="plot_images"
+        path="plot_images/" />
+    <cache-path
+        name="camera_captures"
+        path="camera_captures/" />
+</paths>

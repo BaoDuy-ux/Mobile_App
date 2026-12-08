@@ -5,16 +5,23 @@ Các đường dẫn dưới đây tính từ `app/src/main/java/com/example/agr
 ## Phần dữ liệu trên điện thoại
 
 ```text
+app/
+  AgricultureApplication.kt     # Lớp Application khởi tạo ứng dụng
+core/
+  EntityId.kt                   # Value object định danh thực thể
+  Outcome.kt                    # Kết quả Ok / Rejected cho tầng nghiệp vụ
+  PasswordHasher.kt             # Băm và kiểm tra mật khẩu SHA-256 + salt ngẫu nhiên
 data/
   local/
+    FarmFullDataLayer.kt        # DAO & Repository vận hành (hoạt động, thu hoạch, kho, tài chính, nhắc việc, báo cáo, backup JSON 13 bảng)
     database/
-      FarmDatabase.kt           # Khai báo database Room và danh sách bảng
+      FarmDatabase.kt           # Khai báo database Room (version 4, 13 bảng, MIGRATION_2_3, MIGRATION_3_4, export schema tới app/schemas)
       FarmDatabaseProvider.kt   # Tạo và dùng chung database SQLite
     entity/
       LandPlotEntity.kt         # Bảng thửa đất: plots
       FarmEntity.kt             # Bảng nông trại: farms
-      UserEntity.kt             # Bảng người dùng: app_users
-      CropEntity.kt             # Bảng cây trồng: crops
+      UserEntity.kt             # Bảng người dùng: app_users (có phone, passwordHash)
+      CropEntity.kt             # Bảng cây trồng: crops (có variety, growthDays, note, photoUri)
       PlantingEntity.kt         # Bảng vụ trồng: plantings
       ActivityEntity.kt         # Bảng hoạt động: activities
       HarvestEntity.kt          # Bảng thu hoạch: harvests
@@ -27,26 +34,36 @@ data/
     dao/
       LandPlotDao.kt            # Các truy vấn thửa đất
       FarmDao.kt                # Các truy vấn nông trại bằng Room
-      UserDao.kt                # Các truy vấn người dùng
-      CropDao.kt                # Đọc danh mục cây theo nông trại
+      UserDao.kt                # Các truy vấn người dùng & xác thực
+      CropDao.kt                # Quản lý danh mục cây theo nông trại
       PlantingDao.kt            # Lưu vụ, quan sát vụ và tính diện tích đã dùng
-    demo/
-      DemoFarmDao.kt            # Interface mẫu và InMemoryFarmDao lưu trong RAM
-      DemoFarmRecord.kt         # Bản ghi dùng cho mã mẫu
   repository/
+    AuthRepository.kt           # Đăng ký, đăng nhập, đổi/đặt lại mật khẩu và phiên người dùng
     LandPlotRepository.kt       # Kiểm tra và lưu/đọc thửa đất
-    PlantingRepository.kt       # Kiểm tra ngày/diện tích/quan hệ và lưu vụ trong transaction
-    FarmRepository.kt           # Repository mẫu dùng DemoFarmDao
+    PlantingRepository.kt       # Quản lý cây trồng và lưu vụ trong transaction
 domain/
   model/
     LandPlot.kt                 # Đối tượng thửa đất dùng trong nghiệp vụ
     Planting.kt                 # CreatePlanting, CropOption và PlantingSummary
 feature/
+  auth/
+    AuthViewModel.kt            # Trạng thái phiên đăng nhập và thao tác tài khoản
   landplot/
-    LandPlotViewModel.kt        # Nhận yêu cầu, gọi repository, cập nhật trạng thái
+    LandPlotViewModel.kt        # Nhận yêu cầu thửa đất/cây trồng/vụ trồng, gọi repository, cập nhật trạng thái
+  operations/
+    FarmOperationsViewModel.kt  # Điều phối hoạt động, thu hoạch, kho, bán hàng, chi phí, nhắc việc, báo cáo
+platform/
+  clock/
+    AppClock.kt                 # Nguồn thời gian UTC epoch millis (SystemAppClock)
+  file/
+    CropImageStore.kt           # Sao chép và nén ảnh cây trồng vào bộ nhớ nội bộ ứng dụng
+  reminder/
+    ReminderNotificationWorker.kt # Worker kiểm tra nhắc việc định kỳ và gửi thông báo
+ui/
+  CropScreens.kt                # Màn hình và hộp thoại quản lý loại cây trồng độc lập với thửa đất
 ```
 
-`local` là dữ liệu trên thiết bị. `entity` mô tả bảng. `dao` chứa thao tác với bảng. `repository` xử lý dữ liệu và kiểm tra đầu vào. `demo` chứa mã mẫu lưu tạm.
+`local` là dữ liệu trên thiết bị. `entity` mô tả bảng. `dao` chứa thao tác với bảng. `repository` xử lý dữ liệu và kiểm tra đầu vào. Các tệp khung mẫu (`feature/*Template.kt`, `data/local/demo/*`, `recovery/*`, `CompositionRoot`, ...) đã được dọn dẹp để tránh nhầm lẫn với mã sản phẩm thật.
 
 ## Điểm nối với giao diện
 
@@ -91,8 +108,8 @@ Kiểm thử mới: `app/src/androidTest/.../PlantingRepositoryTest.kt` dùng da
 | AppDatabase.kt | FarmDatabase.kt |
 | DatabaseProvider.kt | FarmDatabaseProvider.kt |
 | FarmEntityDao.kt | FarmDao.kt trong local/dao |
-| FarmDao.kt (mã mẫu) | DemoFarmDao.kt trong local/demo |
-| FarmRecord.kt | DemoFarmRecord.kt |
+| FarmDao.kt (mã mẫu) | DemoFarmDao.kt (đã dọn ở S1-04) |
+| FarmRecord.kt | DemoFarmRecord.kt (đã dọn ở S1-04) |
 | AgricultureEntities.kt | Tách thành từng file Entity |
 | data/room | data/local/database và data/local/entity |
 | data/dao (các DAO Room) | data/local/dao |

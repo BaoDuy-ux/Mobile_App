@@ -15,28 +15,50 @@ import java.util.Locale
 data class Land(val id: String, val name: String, val area: Int, val location: String = "",
     val note: String = "", val crop: String = "", val planted: String = "25/08/2026", val harvest: String = "15/10/2026",
     val photo: String = "", val cropAreas: Map<String, Int> = emptyMap())
-data class FarmLog(val title: String, val detail: String, val date: String, val kind: Int, val amount: Int = 0)
+data class FarmLog(
+    val title: String,
+    val detail: String,
+    val date: String,
+    val kind: Int,
+    val amount: Int = 0,
+    val plotId: String = "",
+    val sourceId: String = "",
+    val canVoid: Boolean = false,
+    val activityType: String = "",
+    val activityNote: String = "",
+    val activityPerformedAt: Long = 0L,
+    val canEditCare: Boolean = false
+)
 data class Product(val name: String, val quantity: Int)
 data class Reminder(val title: String, val land: String, val date: String, val done: Boolean = false)
 
 val cropNames = listOf("Rau cải", "Rau muống", "Cà chua", "Ớt", "Khác")
 fun number(value: Int): String = NumberFormat.getIntegerInstance(Locale.forLanguageTag("vi-VN")).format(value)
+fun number(value: Long): String = NumberFormat.getIntegerInstance(Locale.forLanguageTag("vi-VN")).format(value)
 fun today(): String = LocalDate.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
 
-/** Local UI demo store, separate from the existing domain/recovery templates. */
-class FarmState(context: Context, preferenceName: String = "green_farm_ui") {
+/** Local UI store (used for preferences and preview fixtures when seedPreview = true). */
+class FarmState(
+    context: Context,
+    preferenceName: String = "green_farm_ui",
+    seedPreview: Boolean = false
+) {
     private val preferences = context.getSharedPreferences(preferenceName, Context.MODE_PRIVATE)
     val lands = mutableStateListOf<Land>()
     val logs = mutableStateListOf<FarmLog>()
     val products = mutableStateListOf<Product>()
     val reminders = mutableStateListOf<Reminder>()
-    var name by mutableStateOf(preferences.getString("name", "Nguyễn Văn An") ?: "Nguyễn Văn An")
+    var name by mutableStateOf(preferences.getString("name", "") ?: "")
     var notifications by mutableStateOf(preferences.getBoolean("notifications", true))
     var backupDate by mutableStateOf(preferences.getString("backup_date", "") ?: "")
 
     init {
         val saved = preferences.getString("data", null)
-        if (saved == null || runCatching { load(saved) }.isFailure) seed()
+        if (saved != null && runCatching { load(saved) }.isSuccess) {
+            // Loaded saved snapshot
+        } else if (seedPreview) {
+            seed()
+        }
     }
 
     private fun seed() {

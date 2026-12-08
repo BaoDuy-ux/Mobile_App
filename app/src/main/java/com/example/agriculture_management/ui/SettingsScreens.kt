@@ -1,12 +1,16 @@
 package com.example.agriculture_management.ui
 
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,123 +21,523 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.agriculture_management.data.local.entity.UserEntity
 import com.example.agriculture_management.feature.operations.FarmOperationsViewModel
+import com.example.agriculture_management.platform.reminder.ReminderNotificationWorker
 
 @Composable
-fun SettingsScreen(state: FarmState,back:()->Unit,go:(Screen)->Unit,message:(String)->Unit,operationsViewModel: FarmOperationsViewModel? = null) {
-    var info by remember { mutableStateOf("") };var restore by remember { mutableStateOf(false) }
-    Page("Cài đặt",back) {
-        FarmCard {
-            MenuRow(Icons.Outlined.AccountCircle,"Hồ sơ cá nhân") { go(Screen.Profile) };HorizontalDivider(color=Line)
-            MenuRow(Icons.Outlined.Straighten,"Đơn vị hiển thị","kg, m², VNĐ") { info="Ứng dụng hiện sử dụng kilôgam (kg), mét vuông (m²) và Việt Nam đồng (VNĐ)." };HorizontalDivider(color=Line)
-            MenuRow(Icons.Outlined.Language,"Ngôn ngữ","Tiếng Việt") { info="Giao diện hiện hỗ trợ Tiếng Việt." };HorizontalDivider(color=Line)
-            Row(Modifier.fillMaxWidth().padding(start=12.dp),verticalAlignment=Alignment.CenterVertically) {
-                Icon(Icons.Outlined.NotificationsNone,null,tint=Forest,modifier=Modifier.size(21.dp));Text("Thông báo",Modifier.weight(1f).padding(start=13.dp),fontSize=14.sp)
-                Switch(checked=state.notifications,onCheckedChange={state.notifications=it;state.save();message("Đã lưu tùy chọn. Bản mẫu chưa gửi thông báo hệ thống.")})
-            };HorizontalDivider(color=Line)
-            MenuRow(Icons.Outlined.CloudUpload,"Sao lưu dữ liệu") { go(Screen.Backup) };HorizontalDivider(color=Line)
-            MenuRow(Icons.Outlined.Restore,"Khôi phục dữ liệu") { restore=true };HorizontalDivider(color=Line)
-            MenuRow(Icons.Outlined.Info,"Về ứng dụng") { info="Nông Sản Xanh 1.0\n\nGiao diện quản lý nông trại bằng Kotlin và Jetpack Compose. Dữ liệu trải nghiệm được lưu trên thiết bị. Tài khoản, thông báo hệ thống và đồng bộ đám mây chưa được kết nối." }
-        }
-        Text("Nông Sản Xanh · Phiên bản giao diện 1.0",color=Muted,fontSize=11.sp,modifier=Modifier.align(Alignment.CenterHorizontally).padding(top=30.dp))
+fun SettingsScreen(
+    state: FarmState,
+    back: () -> Unit,
+    go: (Screen) -> Unit,
+    message: (String) -> Unit,
+    operationsViewModel: FarmOperationsViewModel? = null
+) {
+    val context = LocalContext.current
+    val versionName = remember(context) {
+        runCatching {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(context.packageName, 0)
+            }
+            info.versionName ?: "1.1.0"
+        }.getOrDefault("1.1.0")
     }
-    InfoDialog("Thông tin",info) { info="" }
-    if(restore) AlertDialog(onDismissRequest={restore=false},title={Text("Khôi phục bản sao lưu?")},text={Text("Dữ liệu thửa đất, kho, nhật ký và nhắc việc hiện tại sẽ được thay bằng bản sao lưu gần nhất trên thiết bị.")},
-        confirmButton={TextButton(onClick={val json = operationsViewModel?.uiState?.value?.lastBackupJson; if (json != null) operationsViewModel?.restoreBackupJson(json); message(if(state.restore()) "Đã khôi phục dữ liệu" else "Chưa có bản sao lưu hợp lệ"); restore=false}) { Text("Khôi phục") }},dismissButton={TextButton(onClick={restore=false}) { Text("Hủy") }})
+
+    var info by remember { mutableStateOf("") }
+    var restore by remember { mutableStateOf(false) }
+
+    Page("Cài đặt", back) {
+        FarmCard {
+            MenuRow(Icons.Outlined.AccountCircle, "Hồ sơ cá nhân") { go(Screen.Profile) }; HorizontalDivider(color = Line)
+            MenuRow(Icons.Outlined.Straighten, "Đơn vị hiển thị", "kg, m², VNĐ") {
+                info = "Ứng dụng sử dụng kilôgam (kg), mét vuông (m²) và Việt Nam đồng (VNĐ)."
+            }; HorizontalDivider(color = Line)
+            MenuRow(Icons.Outlined.Language, "Ngôn ngữ", "Tiếng Việt") {
+                info = "Ứng dụng hỗ trợ Tiếng Việt."
+            }; HorizontalDivider(color = Line)
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.NotificationsNone, null, tint = Forest, modifier = Modifier.size(21.dp))
+                Text("Thông báo nhắc việc", Modifier.weight(1f).padding(start = 13.dp), fontSize = 14.sp)
+                Switch(
+                    checked = state.notifications,
+                    onCheckedChange = { enabled ->
+                        state.notifications = enabled
+                        state.save()
+                        if (enabled) {
+                            ReminderNotificationWorker.schedulePeriodicChecks(context.applicationContext)
+                            message("Đã bật thông báo nhắc việc định kỳ")
+                        } else {
+                            message("Đã tắt thông báo nhắc việc")
+                        }
+                    }
+                )
+            }; HorizontalDivider(color = Line)
+            MenuRow(Icons.Outlined.CloudUpload, "Sao lưu dữ liệu") { go(Screen.Backup) }; HorizontalDivider(color = Line)
+            MenuRow(Icons.Outlined.Restore, "Khôi phục dữ liệu") { restore = true }; HorizontalDivider(color = Line)
+            MenuRow(Icons.Outlined.Info, "Về ứng dụng") {
+                info = "Nông Sản Xanh $versionName\n\nỨng dụng quản lý nông trại, thửa đất, cây trồng, mùa vụ, tồn kho và tài chính lưu trữ cục bộ bằng SQLite Room."
+            }
+        }
+        Text(
+            "Nông Sản Xanh · Phiên bản $versionName",
+            color = Muted,
+            fontSize = 11.sp,
+            modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 30.dp)
+        )
+    }
+
+    InfoDialog("Thông tin", info) { info = "" }
+    if (restore) {
+        AlertDialog(
+            onDismissRequest = { restore = false },
+            title = { Text("Khôi phục bản sao lưu?") },
+            text = { Text("Dữ liệu hiện tại trên thiết bị sẽ được khôi phục từ bản sao lưu gần nhất.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val json = operationsViewModel?.uiState?.value?.lastBackupJson
+                    if (json != null) {
+                        operationsViewModel.restoreBackupJson(json) {
+                            message("Đã khôi phục dữ liệu từ Room Backup")
+                        }
+                    } else if (state.restore()) {
+                        message("Đã khôi phục dữ liệu cục bộ")
+                    } else {
+                        message("Chưa có bản sao lưu trên thiết bị. Hãy vào mục Sao lưu để tạo hoặc chọn tệp JSON.")
+                    }
+                    restore = false
+                }) { Text("Khôi phục") }
+            },
+            dismissButton = { TextButton(onClick = { restore = false }) { Text("Hủy") } }
+        )
+    }
 }
 
 @Composable
-fun BackupScreen(state: FarmState,back:()->Unit,message:(String)->Unit,operationsViewModel: FarmOperationsViewModel? = null) {
-    val context=LocalContext.current
-    val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if(uri!=null) message(if(runCatching { checkNotNull(context.contentResolver.openOutputStream(uri)).bufferedWriter(Charsets.UTF_8).use { it.write(operationsViewModel?.uiState?.value?.lastBackupJson ?: state.snapshot()) } }.isSuccess) "Đã xuất bản sao lưu" else "Không thể ghi tệp sao lưu")
-    }
-    Page("Sao lưu dữ liệu",back) {
-        Column(Modifier.fillMaxWidth().padding(vertical=18.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-            IconTile(Icons.Outlined.CloudUpload,Forest,90)
-            Text("Bảo vệ dữ liệu nông trại của bạn",fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(top=22.dp,bottom=8.dp))
-            Text("Sao lưu thường xuyên để tránh mất dữ liệu.",color=Muted,fontSize=13.sp)
+fun BackupScreen(
+    state: FarmState,
+    back: () -> Unit,
+    message: (String) -> Unit,
+    operationsViewModel: FarmOperationsViewModel? = null
+) {
+    val context = LocalContext.current
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            if (operationsViewModel != null) {
+                operationsViewModel.exportBackupJson { json ->
+                    val ok = runCatching {
+                        checkNotNull(context.contentResolver.openOutputStream(uri))
+                            .bufferedWriter(Charsets.UTF_8).use { it.write(json) }
+                    }.isSuccess
+                    message(if (ok) "Đã xuất bản sao lưu đầy đủ ra tệp" else "Không thể ghi tệp sao lưu")
+                }
+            } else {
+                val ok = runCatching {
+                    checkNotNull(context.contentResolver.openOutputStream(uri))
+                        .bufferedWriter(Charsets.UTF_8).use { it.write(state.snapshot()) }
+                }.isSuccess
+                message(if (ok) "Đã xuất bản sao lưu" else "Không thể ghi tệp sao lưu")
+            }
         }
-        PrimaryButton("Sao lưu ngay") { state.backup();operationsViewModel?.exportBackupJson();message("Đã tạo bản sao lưu trên thiết bị") }
-        Spacer(Modifier.height(10.dp));PrimaryButton("Xuất bản sao lưu ra tệp",pale=true) { export.launch("nong-san-xanh-${today().replace('/','-')}.json") }
+    }
+
+    val importJson = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val content = runCatching {
+                checkNotNull(context.contentResolver.openInputStream(uri))
+                    .bufferedReader(Charsets.UTF_8).use { it.readText() }
+            }.getOrNull()
+            if (content == null) {
+                message("Không thể đọc tệp đã chọn")
+            } else if (operationsViewModel != null) {
+                operationsViewModel.restoreBackupJson(content) {
+                    message("Đã khôi phục dữ liệu từ tệp sao lưu")
+                }
+            } else {
+                message("Chưa kết nối Room để khôi phục tệp JSON")
+            }
+        }
+    }
+
+    Page("Sao lưu dữ liệu", back) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            IconTile(Icons.Outlined.CloudUpload, Forest, 90)
+            Text("Bảo vệ dữ liệu nông trại của bạn", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 22.dp, bottom = 8.dp))
+            Text("Sao lưu toàn bộ thửa đất, cây trồng, vụ trồng, kho, thu chi và tài khoản.", color = Muted, fontSize = 13.sp)
+        }
+        PrimaryButton("Sao lưu ngay") {
+            state.backup()
+            state.save()
+            operationsViewModel?.exportBackupJson()
+            message("Đã tạo bản sao lưu trên thiết bị")
+        }
+        Spacer(Modifier.height(10.dp))
+        PrimaryButton("Xuất bản sao lưu ra tệp (.json)", pale = true) {
+            export.launch("nong-san-xanh-${today().replace('/', '-')}.json")
+        }
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(
+            onClick = { importJson.launch(arrayOf("application/json", "*/*")) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+            shape = RoundedCornerShape(13.dp)
+        ) {
+            Text("Khôi phục từ tệp (.json)", fontWeight = FontWeight.Medium)
+        }
         Section("Sao lưu gần đây")
-        if(state.backupDate.isBlank()) FarmCard { Text("Chưa có bản sao lưu. Hãy tạo bản đầu tiên.",color=Muted) }
-        else FarmCard {
-            Row(verticalAlignment=Alignment.CenterVertically) { IconTile(Icons.Outlined.TaskAlt);Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)) { Text(state.backupDate,fontWeight=FontWeight.Medium);Text("Bản gần nhất trên thiết bị",color=Muted,fontSize=12.sp) };Badge("Đã lưu") }
+        if (state.backupDate.isBlank()) {
+            FarmCard { Text("Chưa có bản sao lưu. Hãy tạo bản đầu tiên.", color = Muted) }
+        } else {
+            FarmCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconTile(Icons.Outlined.TaskAlt)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(state.backupDate, fontWeight = FontWeight.Medium)
+                        Text("Bản gần nhất trên thiết bị", color = Muted, fontSize = 12.sp)
+                    }
+                    Badge("Đã lưu")
+                }
+            }
         }
-        Text("Bản sao lưu tại chỗ được thay thế mỗi lần lưu. Xuất ra tệp để giữ nhiều phiên bản. Ảnh đã chọn vẫn tham chiếu đến thư viện ảnh của thiết bị.",color=Muted,fontSize=12.sp,modifier=Modifier.padding(top=20.dp))
+        Text(
+            "Xuất ra tệp JSON để lưu trữ an toàn hoặc chuyển dữ liệu sang thiết bị khác.",
+            color = Muted,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(top = 20.dp)
+        )
     }
 }
 
 @Composable
-fun ProfileScreen(state: FarmState,back:()->Unit,operationsViewModel: FarmOperationsViewModel? = null,logout:()->Unit) {
-    var edit by rememberSaveable { mutableStateOf(false) };var name by rememberSaveable { mutableStateOf(state.name) }
-    var info by remember { mutableStateOf("") };var confirmLogout by remember { mutableStateOf(false) }
-    Page("Hồ sơ cá nhân",back) {
-        Box(Modifier.fillMaxWidth().padding(bottom=30.dp),contentAlignment=Alignment.Center) {
-            Box(Modifier.size(105.dp).clip(CircleShape).background(Pale),contentAlignment=Alignment.Center) { LeafMark(Modifier.size(68.dp)) }
+fun ProfileScreen(
+    state: FarmState,
+    back: () -> Unit,
+    operationsViewModel: FarmOperationsViewModel? = null,
+    user: UserEntity? = null,
+    farmName: String = "",
+    farmAddress: String = "",
+    onUpdateProfile: (displayName: String, email: String, phone: String, onDone: () -> Unit) -> Unit = { name, email, _, done ->
+        operationsViewModel?.updateProfile(name, email)
+        done()
+    },
+    onUpdateFarm: (name: String, address: String, onDone: () -> Unit) -> Unit = { _, _, done -> done() },
+    onChangePassword: (currentPassword: String, newPassword: String, onDone: () -> Unit) -> Unit = { _, _, done -> done() },
+    logout: () -> Unit
+) {
+    val shownName = user?.displayName?.ifBlank { state.name } ?: state.name.ifBlank { "Nhà nông" }
+    val shownEmail = user?.email?.ifBlank { "Chưa cập nhật email" } ?: "Chưa cập nhật email"
+    val shownPhone = user?.phone?.ifBlank { "Chưa cập nhật số điện thoại" } ?: "Chưa cập nhật số điện thoại"
+    val shownFarmName = farmName.ifBlank { "Chưa đặt tên nông trại" }
+    val shownFarmAddress = farmAddress.ifBlank { "Chưa cập nhật địa chỉ nông trại" }
+
+    var editProfile by rememberSaveable { mutableStateOf(false) }
+    var editFarm by rememberSaveable { mutableStateOf(false) }
+    var showChangePassword by rememberSaveable { mutableStateOf(false) }
+    var editName by rememberSaveable(shownName) { mutableStateOf(shownName) }
+    var editEmail by rememberSaveable(user?.email) { mutableStateOf(user?.email.orEmpty()) }
+    var editPhone by rememberSaveable(user?.phone) { mutableStateOf(user?.phone.orEmpty()) }
+    var editFarmName by rememberSaveable(farmName) { mutableStateOf(farmName) }
+    var editFarmAddress by rememberSaveable(farmAddress) { mutableStateOf(farmAddress) }
+    var confirmLogout by remember { mutableStateOf(false) }
+
+    Page("Hồ sơ cá nhân", back) {
+        Box(Modifier.fillMaxWidth().padding(bottom = 24.dp), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(100.dp).clip(CircleShape).background(Pale), contentAlignment = Alignment.Center) {
+                    LeafMark(Modifier.size(64.dp))
+                }
+                if (farmName.isNotBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(farmName, fontWeight = FontWeight.SemiBold, color = Forest, fontSize = 14.sp)
+                }
+            }
         }
         FarmCard {
-            MenuRow(Icons.Outlined.PersonOutline,state.name) { name=state.name;edit=true };HorizontalDivider(color=Line)
-            MenuRow(Icons.Outlined.MailOutline,"nguyenvanan@email.com") { info="Địa chỉ email minh họa. Bản mẫu chưa kết nối tài khoản." };HorizontalDivider(color=Line)
-            MenuRow(Icons.Outlined.Phone,"+84 912 345 678") { info="Số điện thoại minh họa. Bản mẫu chưa kết nối tài khoản." };HorizontalDivider(color=Line)
-            MenuRow(Icons.Outlined.Lock,"Đổi mật khẩu") { info="Đổi mật khẩu sẽ khả dụng khi kết nối dịch vụ xác thực." }
+            MenuRow(Icons.Outlined.PersonOutline, shownName, "Chỉnh sửa") {
+                editName = shownName
+                editEmail = user?.email.orEmpty()
+                editPhone = user?.phone.orEmpty()
+                editProfile = true
+            }; HorizontalDivider(color = Line)
+            MenuRow(Icons.Outlined.MailOutline, shownEmail) {
+                editName = shownName
+                editEmail = user?.email.orEmpty()
+                editPhone = user?.phone.orEmpty()
+                editProfile = true
+            }; HorizontalDivider(color = Line)
+            MenuRow(Icons.Outlined.Phone, shownPhone) {
+                editName = shownName
+                editEmail = user?.email.orEmpty()
+                editPhone = user?.phone.orEmpty()
+                editProfile = true
+            }; HorizontalDivider(color = Line)
+            MenuRow(Icons.Outlined.Lock, "Đổi mật khẩu") {
+                showChangePassword = true
+            }
+        }
+        Section("Thông tin nông trại")
+        FarmCard {
+            MenuRow(Icons.Outlined.Eco, shownFarmName, "Chạm để chỉnh sửa") {
+                editFarmName = farmName
+                editFarmAddress = farmAddress
+                editFarm = true
+            }; HorizontalDivider(color = Line)
+            MenuRow(Icons.Outlined.LocationOn, shownFarmAddress) {
+                editFarmName = farmName
+                editFarmAddress = farmAddress
+                editFarm = true
+            }
         }
         Spacer(Modifier.height(24.dp))
-        Button(onClick={confirmLogout=true},modifier=Modifier.fillMaxWidth().height(50.dp),shape=androidx.compose.foundation.shape.RoundedCornerShape(12.dp),colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFF9E3E0),contentColor=Coral)) { Text("Đăng xuất") }
-        Text("Hồ sơ trải nghiệm trên thiết bị",color=Muted,fontSize=11.sp,modifier=Modifier.align(Alignment.CenterHorizontally).padding(top=16.dp))
+        Button(
+            onClick = { confirmLogout = true },
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF9E3E0), contentColor = Coral)
+        ) { Text("Đăng xuất") }
+        Text(
+            "Tài khoản và dữ liệu lưu bảo mật trên thiết bị",
+            color = Muted,
+            fontSize = 11.sp,
+            modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 16.dp)
+        )
     }
-    InfoDialog("Tài khoản",info) { info="" }
-    if(edit) AlertDialog(onDismissRequest={edit=false},title={Text("Tên hiển thị")},text={Field("Họ và tên",name,{name=it})},confirmButton={TextButton(onClick={if(name.isNotBlank()) {val newName=name.trim();state.name=newName;state.save();operationsViewModel?.updateProfile(displayName = newName, email = "nguyenvanan@email.com");edit=false}},enabled=name.isNotBlank()) { Text("Lưu") }},dismissButton={TextButton(onClick={edit=false}) { Text("Hủy") }})
-    if(confirmLogout) AlertDialog(onDismissRequest={confirmLogout=false},title={Text("Thoát trải nghiệm?")},text={Text("Dữ liệu trên thiết bị vẫn được giữ lại.")},confirmButton={TextButton(onClick=logout) { Text("Đăng xuất") }},dismissButton={TextButton(onClick={confirmLogout=false}) { Text("Ở lại") }})
+
+    if (editProfile) {
+        var err by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { editProfile = false },
+            title = { Text("Cập nhật hồ sơ") },
+            text = {
+                Column {
+                    Field("Họ và tên *", editName, { editName = it; err = "" }, "Nhập họ và tên")
+                    Field("Email *", editEmail, { editEmail = it; err = "" }, "nhap@email.com", keyboardType = KeyboardType.Email)
+                    Field("Số điện thoại", editPhone, { editPhone = it; err = "" }, "0912345678", keyboardType = KeyboardType.Phone)
+                    if (err.isNotBlank()) Text(err, color = Coral, fontSize = 12.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val cleanName = editName.trim()
+                    val cleanEmail = editEmail.trim()
+                    when {
+                        cleanName.isBlank() -> err = "Họ và tên không được để trống."
+                        cleanEmail.isBlank() || !cleanEmail.contains("@") -> err = "Email không hợp lệ."
+                        else -> {
+                            state.name = cleanName
+                            state.save()
+                            onUpdateProfile(cleanName, cleanEmail, editPhone.trim()) {
+                                editProfile = false
+                            }
+                        }
+                    }
+                }) { Text("Lưu") }
+            },
+            dismissButton = { TextButton(onClick = { editProfile = false }) { Text("Hủy") } }
+        )
+    }
+
+    if (editFarm) {
+        var err by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { editFarm = false },
+            title = { Text("Thông tin nông trại") },
+            text = {
+                Column {
+                    Field("Tên nông trại *", editFarmName, { editFarmName = it; err = "" }, "Ví dụ: Nông trại Xanh")
+                    Field("Địa chỉ nông trại", editFarmAddress, { editFarmAddress = it; err = "" }, "Ví dụ: Đà Lạt, Lâm Đồng", lines = 2)
+                    if (err.isNotBlank()) Text(err, color = Coral, fontSize = 12.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val cleanName = editFarmName.trim()
+                    if (cleanName.isBlank()) {
+                        err = "Tên nông trại không được để trống."
+                    } else {
+                        onUpdateFarm(cleanName, editFarmAddress.trim()) {
+                            editFarm = false
+                        }
+                    }
+                }) { Text("Lưu") }
+            },
+            dismissButton = { TextButton(onClick = { editFarm = false }) { Text("Hủy") } }
+        )
+    }
+
+    if (showChangePassword) {
+        var currentPass by rememberSaveable { mutableStateOf("") }
+        var newPass by rememberSaveable { mutableStateOf("") }
+        var confirmPass by rememberSaveable { mutableStateOf("") }
+        var err by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showChangePassword = false },
+            title = { Text("Đổi mật khẩu") },
+            text = {
+                Column {
+                    Field("Mật khẩu hiện tại", currentPass, { currentPass = it; err = "" }, "Nhập mật khẩu cũ")
+                    Field("Mật khẩu mới (tối thiểu 6 ký tự)", newPass, { newPass = it; err = "" }, "Nhập mật khẩu mới")
+                    Field("Xác nhận mật khẩu mới", confirmPass, { confirmPass = it; err = "" }, "Nhập lại mật khẩu mới")
+                    if (err.isNotBlank()) Text(err, color = Coral, fontSize = 12.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    when {
+                        newPass.length < 6 -> err = "Mật khẩu mới phải từ 6 ký tự."
+                        newPass != confirmPass -> err = "Mật khẩu xác nhận không khớp."
+                        else -> onChangePassword(currentPass, newPass) {
+                            showChangePassword = false
+                        }
+                    }
+                }) { Text("Cập nhật") }
+            },
+            dismissButton = { TextButton(onClick = { showChangePassword = false }) { Text("Hủy") } }
+        )
+    }
+
+    if (confirmLogout) {
+        AlertDialog(
+            onDismissRequest = { confirmLogout = false },
+            title = { Text("Đăng xuất?") },
+            text = { Text("Dữ liệu nông trại của bạn vẫn được lưu an toàn trên thiết bị để đăng nhập lại sau.") },
+            confirmButton = { TextButton(onClick = { confirmLogout = false; logout() }) { Text("Đăng xuất") } },
+            dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("Ở lại") } }
+        )
+    }
 }
 
 @Composable
-fun MoreScreen(state: FarmState,back:()->Unit,go:(Screen)->Unit,message:(String)->Unit) {
-    val context=LocalContext.current
-    var info by remember { mutableStateOf("") };var exportDialog by remember { mutableStateOf(false) }
-    val csv=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
-        if(uri!=null) message(if(runCatching {
-            fun cell(value: String): String { val safe=if(value.startsWith('=') || value.startsWith('+') || value.startsWith('-') || value.startsWith('@')) "'$value" else value;return "\"${safe.replace("\"","\"\"")}\"" }
-            val content="\uFEFFNgày,Hoạt động,Chi tiết,Giá trị,Đơn vị\r\n"+state.logs.joinToString("\r\n") { listOf(it.date,it.title,it.detail,it.amount.toString(),if(it.kind<2) "kg" else if(it.kind==2) "VND" else "").joinToString(",",transform=::cell) }
-            checkNotNull(context.contentResolver.openOutputStream(uri)).bufferedWriter(Charsets.UTF_8).use { it.write(content) }
-        }.isSuccess) "Đã xuất nhật ký CSV" else "Không thể xuất tệp")
+fun MoreScreen(
+    state: FarmState,
+    back: () -> Unit,
+    go: (Screen) -> Unit,
+    message: (String) -> Unit,
+    operationsViewModel: FarmOperationsViewModel? = null
+) {
+    val context = LocalContext.current
+    val opsState = operationsViewModel?.uiState?.collectAsState()?.value
+    val logsToExport = remember(opsState, state.logs.toList()) {
+        if (opsState != null) buildRoomLogs(opsState) else state.logs.toList()
     }
-    val pdf=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
-        if(uri!=null) message(if(runCatching {
-            val document=android.graphics.pdf.PdfDocument()
-            try {
-                val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize=12f;color=android.graphics.Color.rgb(40,60,35) }
-                val rows=listOf("NÔNG SẢN XANH — NHẬT KÝ NÔNG TRẠI","Ngày xuất: ${today()}","")+state.logs.flatMap { log ->
-                    listOf("${log.date} • ${log.title}","${log.detail} • ${log.amount} ${if(log.kind<2) "kg" else if(log.kind==2) "VND" else ""}","")
-                }
-                rows.chunked(32).forEachIndexed { index,lines ->
-                    val page=document.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(595,842,index+1).create())
-                    lines.forEachIndexed { line,text -> page.canvas.drawText(text.take(80),36f,48f+line*23f,paint) };document.finishPage(page)
-                }
-                checkNotNull(context.contentResolver.openOutputStream(uri)).use { document.writeTo(it) }
-            } finally { document.close() }
-        }.isSuccess) "Đã xuất nhật ký PDF" else "Không thể xuất tệp")
-    }
-    Page("Thêm",back) {
-        FarmCard {
-            MenuRow(Icons.Outlined.FileDownload,"Xuất dữ liệu (CSV/PDF)") { exportDialog=true }
-            MenuRow(Icons.Outlined.Share,"Chia sẻ ứng dụng") { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type="text/plain";putExtra(Intent.EXTRA_TEXT,"Nông Sản Xanh — Quản lý thửa đất, mùa vụ, nhật ký và kho nông sản trong một ứng dụng.") },"Chia sẻ Nông Sản Xanh")) }
-            MenuRow(Icons.Outlined.ChatBubbleOutline,"Góp ý / Báo lỗi") { info="Đây là bản giao diện mẫu. Hãy ghi lại màn hình, thao tác và lỗi gặp phải để gửi cho nhóm phát triển của bạn." }
-            MenuRow(Icons.Outlined.HelpOutline,"Trung tâm trợ giúp") { info="1. Vào Thửa đất → Thêm để tạo thửa đất.\n2. Chọn thửa đất → Thêm vụ trồng.\n3. Dùng Ghi nhanh để ghi thu hoạch, bán hàng hoặc chi phí.\n4. Quản lý tồn kho và nhắc việc từ Trang chủ.\n5. Vào Cài đặt → Sao lưu để giữ dữ liệu." }
-            MenuRow(Icons.Outlined.Description,"Điều khoản sử dụng") { info="Bản mẫu phục vụ thiết kế và thử nghiệm giao diện. Điều khoản sử dụng chính thức cần được bổ sung trước khi phát hành ứng dụng." }
-            MenuRow(Icons.Outlined.VerifiedUser,"Chính sách bảo mật") { info="Dữ liệu giao diện được lưu cục bộ. Bản mẫu không gửi tài khoản hay dữ liệu nông trại lên máy chủ. Tệp xuất được ghi vào vị trí bạn chọn. Cần hoàn thiện chính sách trước khi phát hành." }
+
+    var info by remember { mutableStateOf("") }
+    var exportDialog by remember { mutableStateOf(false) }
+
+    val csv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        if (uri != null) {
+            message(
+                if (runCatching {
+                        fun cell(value: String): String {
+                            val safe = if (value.startsWith('=') || value.startsWith('+') || value.startsWith('-') || value.startsWith('@')) "'$value" else value
+                            return "\"${safe.replace("\"", "\"\"")}\""
+                        }
+                        val content = "\uFEFFNgày,Hoạt động,Chi tiết,Giá trị,Đơn vị\r\n" +
+                            logsToExport.joinToString("\r\n") {
+                                val unit = when (it.kind) {
+                                    0 -> "kg"
+                                    1, 2 -> "VND"
+                                    else -> ""
+                                }
+                                listOf(it.date, it.title, it.detail, it.amount.toString(), unit)
+                                    .joinToString(",", transform = ::cell)
+                            }
+                        checkNotNull(context.contentResolver.openOutputStream(uri)).bufferedWriter(Charsets.UTF_8).use { it.write(content) }
+                    }.isSuccess
+                ) "Đã xuất nhật ký CSV" else "Không thể xuất tệp"
+            )
         }
-        Spacer(Modifier.height(16.dp));PrimaryButton("Cài đặt",pale=true) { go(Screen.Settings) }
-        TextButton(onClick={go(Screen.Empty)},modifier=Modifier.align(Alignment.CenterHorizontally)) { Text("Xem giao diện khi chưa có dữ liệu",fontSize=12.sp) }
     }
-    InfoDialog("Thông tin",info) { info="" }
-    if(exportDialog) AlertDialog(onDismissRequest={exportDialog=false},title={Text("Xuất nhật ký")},text={Text("Chọn định dạng để lưu danh sách hoạt động nông trại.")},confirmButton={TextButton(onClick={exportDialog=false;csv.launch("nhat-ky-nong-trai.csv")}) { Text("CSV") }},dismissButton={TextButton(onClick={exportDialog=false;pdf.launch("nhat-ky-nong-trai.pdf")}) { Text("PDF") }})
+
+    val pdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        if (uri != null) {
+            message(
+                if (runCatching {
+                        val document = android.graphics.pdf.PdfDocument()
+                        try {
+                            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                textSize = 12f
+                                color = android.graphics.Color.rgb(40, 60, 35)
+                            }
+                            val rows = listOf("NÔNG SẢN XANH — NHẬT KÝ NÔNG TRẠI", "Ngày xuất: ${today()}", "") +
+                                logsToExport.flatMap { log ->
+                                    val unit = when (log.kind) {
+                                        0 -> "kg"
+                                        1, 2 -> "VND"
+                                        else -> ""
+                                    }
+                                    listOf("${log.date} • ${log.title}", "${log.detail} • ${log.amount} $unit", "")
+                                }
+                            rows.chunked(32).forEachIndexed { index, lines ->
+                                val page = document.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(595, 842, index + 1).create())
+                                lines.forEachIndexed { line, text -> page.canvas.drawText(text.take(80), 36f, 48f + line * 23f, paint) }
+                                document.finishPage(page)
+                            }
+                            checkNotNull(context.contentResolver.openOutputStream(uri)).use { document.writeTo(it) }
+                        } finally {
+                            document.close()
+                        }
+                    }.isSuccess
+                ) "Đã xuất nhật ký PDF" else "Không thể xuất tệp"
+            )
+        }
+    }
+
+    Page("Thêm", back) {
+        FarmCard {
+            MenuRow(Icons.Outlined.Eco, "Quản lý loại cây trồng") { go(Screen.Crops) }
+            MenuRow(Icons.Outlined.FileDownload, "Xuất dữ liệu (CSV/PDF)") { exportDialog = true }
+            MenuRow(Icons.Outlined.Share, "Chia sẻ ứng dụng") {
+                context.startActivity(
+                    Intent.createChooser(
+                        Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, "Nông Sản Xanh — Quản lý thửa đất, cây trồng, mùa vụ, nhật ký và kho nông sản.")
+                        },
+                        "Chia sẻ Nông Sản Xanh"
+                    )
+                )
+            }
+            MenuRow(Icons.AutoMirrored.Outlined.HelpOutline, "Hướng dẫn sử dụng") {
+                info = "1. Vào Thửa đất → Thêm để tạo thửa đất.\n2. Vào Cây trồng → Thêm để quản lý danh mục cây trồng.\n3. Chọn thửa đất → Thêm vụ trồng.\n4. Dùng Ghi nhanh để ghi thu hoạch, bán hàng (nhập tổng tiền), chi phí hoặc chăm sóc.\n5. Theo dõi tồn kho, nhắc việc và báo cáo doanh thu/sản lượng thực tế."
+            }
+            MenuRow(Icons.Outlined.VerifiedUser, "Quyền riêng tư & Dữ liệu") {
+                info = "Toàn bộ dữ liệu tài khoản, nông trại, thu chi và tồn kho được lưu cục bộ trên thiết bị bằng SQLite Room. Bạn có thể sao lưu/khôi phục qua tệp JSON bất cứ lúc nào."
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        PrimaryButton("Cài đặt", pale = true) { go(Screen.Settings) }
+    }
+
+    InfoDialog("Thông tin", info) { info = "" }
+    if (exportDialog) {
+        AlertDialog(
+            onDismissRequest = { exportDialog = false },
+            title = { Text("Xuất nhật ký") },
+            text = { Text("Chọn định dạng để lưu danh sách hoạt động, thu hoạch, bán hàng và chi phí từ Room.") },
+            confirmButton = {
+                TextButton(onClick = { exportDialog = false; csv.launch("nhat-ky-nong-trai.csv") }) { Text("CSV") }
+            },
+            dismissButton = {
+                TextButton(onClick = { exportDialog = false; pdf.launch("nhat-ky-nong-trai.pdf") }) { Text("PDF") }
+            }
+        )
+    }
 }
 
 @Composable
-private fun InfoDialog(title: String,body: String,dismiss:()->Unit) {
-    if(body.isNotBlank()) AlertDialog(onDismissRequest=dismiss,title={Text(title)},text={Text(body)},confirmButton={TextButton(onClick=dismiss) { Text("Đã hiểu") }})
+private fun InfoDialog(title: String, body: String, dismiss: () -> Unit) {
+    if (body.isNotBlank()) {
+        AlertDialog(
+            onDismissRequest = dismiss,
+            title = { Text(title) },
+            text = { Text(body) },
+            confirmButton = { TextButton(onClick = dismiss) { Text("Đã hiểu") } }
+        )
+    }
 }

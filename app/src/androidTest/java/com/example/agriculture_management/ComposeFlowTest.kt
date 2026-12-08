@@ -21,18 +21,22 @@ class ComposeFlowTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private lateinit var state: FarmState
     @Before fun setup() {
-        context.getSharedPreferences("green_farm_test",Context.MODE_PRIVATE).edit().clear().commit()
-        state=FarmState(context,"green_farm_test")
+        context.getSharedPreferences("green_farm_test", Context.MODE_PRIVATE).edit().clear().commit()
+        context.getSharedPreferences("auth_session", Context.MODE_PRIVATE).edit().clear().commit()
+        state = FarmState(context, "green_farm_test", seedPreview = true)
     }
-    @After fun cleanup() { context.getSharedPreferences("green_farm_test",Context.MODE_PRIVATE).edit().clear().commit() }
 
-    @Test fun welcomeFlowReachesLandList() {
+    @After fun cleanup() {
+        context.getSharedPreferences("green_farm_test", Context.MODE_PRIVATE).edit().clear().commit()
+        context.getSharedPreferences("auth_session", Context.MODE_PRIVATE).edit().clear().commit()
+    }
+
+    @Test fun welcomeFlowReachesLoginScreen() {
         compose.setContent { GreenFarmApp(state) }
         compose.onNodeWithText("Bắt đầu").performClick()
         compose.onNodeWithText("Bỏ qua").performClick()
-        compose.onNodeWithText("Trải nghiệm giao diện").performScrollTo().performClick()
-        compose.onNodeWithText("Thửa đất",useUnmergedTree=true).performClick()
-        compose.onNodeWithText("Thửa bờ Tây").assertIsDisplayed()
+        compose.onNodeWithText("Đăng nhập", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Chưa có tài khoản? Đăng ký ngay").assertIsDisplayed()
     }
 
     @Test fun landFormRejectsInvalidAreaAndSavesValidInput() {
