@@ -8,6 +8,8 @@ on:
       - "feat/**"
       - "feature/**"
       - "fix/**"
+      - "chore/**"
+      - "test/**"
   pull_request:
     branches:
       - main
@@ -25,6 +27,7 @@ jobs:
   static-checks:
     name: Static Code & Project Checks
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -38,8 +41,9 @@ jobs:
           bash .agents/skills/check-code/scripts/check_all.sh --static-only
 
   build-test-lint:
-    name: Build, Unit Tests & Android Lint
+    name: Build, Unit Tests, Coverage & Android Lint
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -65,8 +69,67 @@ jobs:
       - name: Compile Debug, Unit Test & AndroidTest Kotlin
         run: ./gradlew :app:compileDebugKotlin :app:compileDebugUnitTestKotlin :app:compileDebugAndroidTestKotlin --no-daemon --stacktrace
 
-      - name: Run JVM Unit Tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+      - name: Run JVM Unit Tests & JaCoCo Coverage Report
+        run: ./gradlew :app:testDebugUnitTest :app:jacocoTestReport --no-daemon --stacktrace
+
+      - name: Publish Unit Test & Coverage Summary
+        if: always()
+        shell: python3 {0}
+        run: |
+          import glob
+          import os
+          import xml.etree.ElementTree as ET
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if not summary_path:
+              raise SystemExit(0)
+
+          total = failures = errors = skipped = 0
+          suite_rows = []
+          for xml_file in sorted(glob.glob("app/build/test-results/testDebugUnitTest/TEST-*.xml")):
+              root = ET.parse(xml_file).getroot()
+              name = root.attrib.get("name", os.path.basename(xml_file)).split(".")[-1]
+              t = int(root.attrib.get("tests", 0))
+              f = int(root.attrib.get("failures", 0))
+              e = int(root.attrib.get("errors", 0))
+              s = int(root.attrib.get("skipped", 0))
+              total += t
+              failures += f
+              errors += e
+              skipped += s
+              status = "PASS" if (f == 0 and e == 0) else "FAIL"
+              suite_rows.append(f"| `{name}` | {status} | {t} | {f + e} | {s} |")
+
+          lines = [
+              "## Android CI — Test & Coverage Summary",
+              "",
+              f"**JVM Unit Tests:** `{total - failures - errors}/{total}` passed (`{failures + errors}` failed, `{skipped}` skipped)",
+              "",
+              "| Test Suite | Status | Tests | Failed | Skipped |",
+              "|---|---|---:|---:|---:|",
+          ]
+          lines.extend(suite_rows if suite_rows else ["| *(none)* | - | 0 | 0 | 0 |"])
+
+          jacoco_xml = "app/build/reports/jacoco/jacocoTestReport/jacocoTestReport.xml"
+          if os.path.exists(jacoco_xml):
+              jroot = ET.parse(jacoco_xml).getroot()
+              lines.extend([
+                  "",
+                  "### JaCoCo Code Coverage",
+                  "",
+                  "| Metric | Covered | Missed | Coverage |",
+                  "|---|---:|---:|---:|",
+              ])
+              for counter in jroot.findall("counter"):
+                  ctype = counter.attrib["type"]
+                  if ctype in ("LINE", "BRANCH", "METHOD", "CLASS"):
+                      cov = int(counter.attrib["covered"])
+                      mis = int(counter.attrib["missed"])
+                      pct = (100.0 * cov / (cov + mis)) if (cov + mis) > 0 else 0.0
+                      lines.append(f"| {ctype} | {cov} | {mis} | {pct:.1f}% |")
+
+          with open(summary_path, "a", encoding="utf-8") as fh:
+              fh.write("\n".join(lines) + "\n")
 
       - name: Run Android Lint
         run: ./gradlew :app:lintDebug --no-daemon --stacktrace
@@ -74,17 +137,22 @@ jobs:
       - name: Assemble Debug APK
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
-      - name: Upload Unit Test & Lint Reports
+      - name: Verify Release Build (main / PR to main)
+        if: github.ref == 'refs/heads/main' || github.base_ref == 'main'
+        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Upload Unit Test, Coverage & Lint Reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ci-reports-${{ github.run_number }}
           path: |
             app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/jacoco/jacocoTestReport/
             app/build/reports/lint-results-debug.html
             app/build/reports/lint-results-debug.xml
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 14
 
       - name: Upload Debug APK
         if: success()
