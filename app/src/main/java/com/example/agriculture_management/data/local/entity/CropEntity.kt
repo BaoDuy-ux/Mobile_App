@@ -15,6 +15,9 @@ data class CropEntity(
     val farmId: String,
     val name: String,
     val variety: String? = null,
+    val growthDays: Int? = null,
+    val note: String = "",
+    val photoUri: String? = null,
     val archived: Boolean = false,
     val createdAt: Long,
     val updatedAt: Long

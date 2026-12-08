@@ -25,13 +25,19 @@ class FarmStateUnitTest {
     }
 
     @Test
-    fun freshState_seedsDefaultDemoDataAndReturnsFalseWhenNoBackupExists() {
+    fun freshState_startsEmptyForRealAppAndSeedsOnlyInPreviewMode() {
         val state = FarmState(context, prefName)
-        assertEquals(3, state.lands.size)
-        assertEquals(5, state.logs.size)
-        assertEquals(4, state.products.size)
-        assertEquals(4, state.reminders.size)
+        assertEquals(0, state.lands.size)
+        assertEquals(0, state.logs.size)
+        assertEquals(0, state.products.size)
+        assertEquals(0, state.reminders.size)
         assertFalse(state.restore())
+
+        val preview = FarmState(context, "${prefName}_preview", seedPreview = true)
+        assertEquals(3, preview.lands.size)
+        assertEquals(5, preview.logs.size)
+        assertEquals(4, preview.products.size)
+        assertEquals(4, preview.reminders.size)
     }
 
     @Test
@@ -48,12 +54,12 @@ class FarmStateUnitTest {
         // Mutate and save without backing up again
         state.lands.removeAt(state.lands.lastIndex)
         state.save()
-        assertEquals(3, FarmState(context, prefName).lands.size)
+        assertEquals(0, FarmState(context, prefName).lands.size)
 
         // Restore must bring back the backed-up land
         assertTrue(state.restore())
         val reloaded = FarmState(context, prefName)
-        assertEquals(4, reloaded.lands.size)
+        assertEquals(1, reloaded.lands.size)
         assertEquals("Vườn kiểm thử", reloaded.lands.last().name)
         assertEquals("Trần Minh", reloaded.name)
         assertFalse(reloaded.notifications)

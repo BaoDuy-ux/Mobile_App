@@ -10,6 +10,8 @@ data class UserEntity(
     @PrimaryKey val id: String,
     val email: String,
     val displayName: String,
+    val phone: String = "",
+    val passwordHash: String = "",
     val status: String = "ACTIVE",
     val createdAt: Long,
     val updatedAt: Long

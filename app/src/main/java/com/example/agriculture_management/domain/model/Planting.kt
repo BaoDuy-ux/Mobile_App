@@ -1,6 +1,14 @@
 package com.example.agriculture_management.domain.model
 
-data class CropOption(val id: String, val farmId: String, val name: String)
+data class CropOption(
+    val id: String,
+    val farmId: String,
+    val name: String,
+    val variety: String = "",
+    val growthDays: Int? = null,
+    val note: String = "",
+    val photoUri: String? = null
+)
 
 /** Room stores dates as ISO yyyy-MM-dd and area in hundredths of a square metre. */
 data class PlantingSummary(
@@ -11,7 +19,8 @@ data class PlantingSummary(
     val areaM2x100: Long,
     val plantedOn: String,
     val expectedHarvestOn: String,
-    val status: String
+    val status: String,
+    val endedOn: String? = null
 )
 
 data class CreatePlanting(
@@ -19,5 +28,6 @@ data class CreatePlanting(
     val cropId: String,
     val areaM2x100: Long,
     val plantedOn: String,
-    val expectedHarvestOn: String
+    val expectedHarvestOn: String,
+    val status: String = "ACTIVE"
 )

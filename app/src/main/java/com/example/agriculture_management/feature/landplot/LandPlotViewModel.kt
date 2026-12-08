@@ -12,8 +12,11 @@ import kotlinx.coroutines.launch
 
 data class LandPlotUiState(
     val plots: List<LandPlot> = emptyList(),
+    val archivedPlots: List<LandPlot> = emptyList(),
     val crops: List<CropOption> = emptyList(),
+    val archivedCrops: List<CropOption> = emptyList(),
     val plantings: List<PlantingSummary> = emptyList(),
+    val plantingHistory: List<PlantingSummary> = emptyList(),
     val loading: Boolean = true,
     val saving: Boolean = false,
     val error: String? = null
@@ -21,7 +24,9 @@ data class LandPlotUiState(
 
 class LandPlotViewModel(
     private val repository: LandPlotRepository,
-    private val plantings: PlantingRepository
+    private val plantings: PlantingRepository,
+    private val farmId: String = LandPlotRepository.DEFAULT_FARM_ID,
+    private val ensureDefaultFarmOnInit: Boolean = true
 ) : ViewModel() {
     var uiState by mutableStateOf(LandPlotUiState())
         private set
@@ -31,13 +36,37 @@ class LandPlotViewModel(
     private fun load() {
         viewModelScope.launch {
             try {
-                repository.ensureDefaultFarm()
-                val farmId = LandPlotRepository.DEFAULT_FARM_ID
+                if (ensureDefaultFarmOnInit && farmId == LandPlotRepository.DEFAULT_FARM_ID) {
+                    repository.ensureDefaultFarm()
+                }
                 plantings.ensureDefaultCrops(farmId)
-                combine(repository.observePlots(), plantings.observeCrops(farmId), plantings.observePlantings(farmId)) { plots, crops, rows ->
-                    Triple(plots, crops, rows)
-                }.collect { (plots, crops, rows) ->
-                    uiState = uiState.copy(plots = plots, crops = crops, plantings = rows, loading = false)
+                val plotPairFlow = combine(
+                    repository.observePlots(farmId),
+                    repository.observeArchivedPlots(farmId),
+                    ::Pair
+                )
+                val cropPairFlow = combine(
+                    plantings.observeCrops(farmId),
+                    plantings.observeArchivedCrops(farmId),
+                    ::Pair
+                )
+                val plantingPairFlow = combine(
+                    plantings.observePlantings(farmId),
+                    plantings.observePlantingHistory(farmId),
+                    ::Pair
+                )
+                combine(plotPairFlow, cropPairFlow, plantingPairFlow) { plotPair, cropPair, plantingPair ->
+                    Triple(plotPair, cropPair, plantingPair)
+                }.collect { (plotPair, cropPair, plantingPair) ->
+                    uiState = uiState.copy(
+                        plots = plotPair.first,
+                        archivedPlots = plotPair.second,
+                        crops = cropPair.first,
+                        archivedCrops = cropPair.second,
+                        plantings = plantingPair.first,
+                        plantingHistory = plantingPair.second,
+                        loading = false
+                    )
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { uiState = uiState.copy(loading = false, error = "Không thể tải dữ liệu. " + e.message.orEmpty()) }
@@ -56,7 +85,7 @@ class LandPlotViewModel(
     }
 
     fun createPlot(name: String, areaM2: Long, location: String, note: String, photoUri: String?, onSaved: (LandPlot) -> Unit = {}) = save {
-        val plot = repository.createPlot(LandPlotRepository.DEFAULT_FARM_ID, name, areaM2, location, note, photoUri).getOrThrow()
+        val plot = repository.createPlot(farmId, name, areaM2, location, note, photoUri).getOrThrow()
         onSaved(plot)
     }
 
@@ -65,9 +94,69 @@ class LandPlotViewModel(
         onSaved()
     }
 
+    fun archivePlot(plotId: String, onArchived: () -> Unit = {}) = save {
+        repository.archivePlot(plotId).getOrThrow()
+        onArchived()
+    }
+
+    fun restorePlot(plotId: String, onRestored: () -> Unit = {}) = save {
+        repository.restorePlot(plotId).getOrThrow()
+        onRestored()
+    }
+
     fun createPlanting(input: CreatePlanting, onSaved: () -> Unit) = save {
-        plantings.create(LandPlotRepository.DEFAULT_FARM_ID, input).getOrThrow()
+        plantings.create(farmId, input).getOrThrow()
         onSaved()
+    }
+
+    fun activatePlanting(plantingId: String, onActivated: () -> Unit = {}) = save {
+        plantings.activatePlanting(farmId, plantingId).getOrThrow()
+        onActivated()
+    }
+
+    fun completePlanting(plantingId: String, onCompleted: () -> Unit = {}) = save {
+        plantings.completePlanting(farmId, plantingId).getOrThrow()
+        onCompleted()
+    }
+
+    fun cancelPlanting(plantingId: String, onCancelled: () -> Unit = {}) = save {
+        plantings.cancelPlanting(farmId, plantingId).getOrThrow()
+        onCancelled()
+    }
+
+    fun createCrop(
+        name: String,
+        variety: String = "",
+        growthDays: Int? = null,
+        note: String = "",
+        photoUri: String? = null,
+        onSaved: (CropOption) -> Unit = {}
+    ) = save {
+        val crop = plantings.createCrop(farmId, name, variety, growthDays, note, photoUri, requirePhoto = true).getOrThrow()
+        onSaved(crop)
+    }
+
+    fun updateCrop(
+        cropId: String,
+        name: String,
+        variety: String = "",
+        growthDays: Int? = null,
+        note: String = "",
+        photoUri: String? = null,
+        onSaved: () -> Unit = {}
+    ) = save {
+        plantings.updateCrop(farmId, cropId, name, variety, growthDays, note, photoUri).getOrThrow()
+        onSaved()
+    }
+
+    fun archiveCrop(cropId: String, onSaved: () -> Unit = {}) = save {
+        plantings.archiveCrop(farmId, cropId).getOrThrow()
+        onSaved()
+    }
+
+    fun restoreCrop(cropId: String, onRestored: () -> Unit = {}) = save {
+        plantings.restoreCrop(farmId, cropId).getOrThrow()
+        onRestored()
     }
 
     fun clearError() { uiState = uiState.copy(error = null) }

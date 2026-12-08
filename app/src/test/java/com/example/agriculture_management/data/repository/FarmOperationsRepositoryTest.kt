@@ -263,7 +263,7 @@ class FarmOperationsRepositoryTest {
 
         val backupJson = opsRepository.exportFullBackupJson()
         val parsed = JSONObject(backupJson)
-        assertEquals(3, parsed.getInt("version"))
+        assertEquals(4, parsed.getInt("version"))
         assertEquals(1, parsed.getJSONArray("activities").length())
         assertEquals(1, parsed.getJSONArray("expenses").length())
         assertEquals(1, parsed.getJSONArray("reminders").length())
