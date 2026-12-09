@@ -1,11 +1,11 @@
 package com.example.agriculture_management.feature.operations
 
-import com.example.agriculture_management.data.local.ActivityRecordRow
-import com.example.agriculture_management.data.local.CropInventoryBalanceRow
-import com.example.agriculture_management.data.local.FarmRecordStatus
-import com.example.agriculture_management.data.local.FarmReportSummary
-import com.example.agriculture_management.data.local.HarvestRecordRow
-import com.example.agriculture_management.data.local.StockLotDetailRow
+import com.example.agriculture_management.data.local.dao.ActivityRecordRow
+import com.example.agriculture_management.data.local.dao.CropInventoryBalanceRow
+import com.example.agriculture_management.data.local.dao.FarmReportSummary
+import com.example.agriculture_management.data.local.dao.HarvestRecordRow
+import com.example.agriculture_management.data.local.dao.StockLotDetailRow
+import com.example.agriculture_management.data.repository.FarmRecordStatus
 import com.example.agriculture_management.data.local.entity.ExpenseEntity
 import com.example.agriculture_management.data.local.entity.SaleEntity
 import com.example.agriculture_management.ui.buildRoomLogs

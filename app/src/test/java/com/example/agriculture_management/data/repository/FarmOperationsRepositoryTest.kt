@@ -4,8 +4,6 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.agriculture_management.core.Outcome
-import com.example.agriculture_management.data.local.FarmOperationsRepository
-import com.example.agriculture_management.data.local.FarmRecordStatus
 import com.example.agriculture_management.data.local.database.FarmDatabase
 import com.example.agriculture_management.domain.model.CreatePlanting
 import com.example.agriculture_management.platform.clock.AppClock
@@ -313,5 +311,86 @@ class FarmOperationsRepositoryTest {
         assertTrue(opsRepository.restoreFromBackupJson("{not-valid-json").isRejected())
     }
 
+    @Test
+    fun backupExport_includesChecksumAndRestoresFull13TablesIntoFreshDatabase() = runTest {
+        opsRepository.recordCareActivity(plantingId, "WATER", "Tưới nhỏ giọt", "Buổi sáng")
+        opsRepository.recordHarvest(farmId, plantingId, cropId, 30, "Lứa 1")
+        opsRepository.recordSaleFifo(farmId, cropName, 12, 240_000L, "Chị Mai")
+        opsRepository.recordExpense(farmId, plantingId, "Vật tư", "Phân bón", 90_000L)
+        opsRepository.createReminder(farmId, plantingId, "Kiểm tra sâu", fakeNow + 43_200_000L)
+
+        val exportedJson = opsRepository.exportFullBackupJson()
+        val parsed = JSONObject(exportedJson)
+        assertEquals(FarmBackupManager.SUPPORTED_SCHEMA_VERSION, parsed.getInt("schemaVersion"))
+        assertEquals(FarmBackupManager.CHECKSUM_ALGORITHM, parsed.getString("checksumAlgorithm"))
+        val checksum = parsed.getString("checksum")
+        assertEquals(64, checksum.length)
+        assertEquals(checksum, FarmBackupManager.computeTablesChecksum(parsed))
+
+        // Restore into a completely fresh empty in-memory database to verify strict FK ordering across all 13 tables
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val freshDb = Room.inMemoryDatabaseBuilder(context, FarmDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val freshOps = FarmOperationsRepository(freshDb, fakeClock)
+            assertTrue(freshOps.restoreFromBackupJson(exportedJson) is Outcome.Ok)
+
+            val summary = freshOps.observeReportSummary(farmId).first()
+            assertEquals(240_000L, summary.totalRevenueVnd)
+            assertEquals(90_000L, summary.totalExpenseVnd)
+            assertEquals(30_000L, summary.totalHarvestGrams)
+            assertEquals(18, freshOps.observeInventory(farmId).first().first { it.cropId == cropId }.totalKg)
+            assertEquals(1, freshOps.observeReminders(farmId).first().size)
+        } finally {
+            freshDb.close()
+        }
+    }
+
+    @Test
+    fun backupRestore_rejectsTamperedChecksumUnsupportedVersionAndEmptyPayload() = runTest {
+        opsRepository.recordExpense(farmId, plantingId, "Vật tư", "Chi gốc", 50_000L)
+        val validJson = opsRepository.exportFullBackupJson()
+
+        // Tamper with an expense amount without updating checksum -> must reject
+        val tampered = JSONObject(validJson)
+        tampered.getJSONArray("expenses").getJSONObject(0).put("amountVnd", 999_999L)
+        assertTrue(opsRepository.restoreFromBackupJson(tampered.toString()).isRejected())
+
+        // Unsupported future schemaVersion -> must reject
+        val futureSchema = JSONObject(validJson).put("schemaVersion", 99)
+        assertTrue(opsRepository.restoreFromBackupJson(futureSchema.toString()).isRejected())
+
+        // Arbitrary JSON without any backup tables -> must reject
+        assertTrue(opsRepository.restoreFromBackupJson("""{"hello":"world"}""").isRejected())
+    }
+
+    @Test
+    fun adjustStockAndVoidOperations_keepInventoryAndFinanceConsistent() = runTest {
+        // Opening stock via adjustStockToKg
+        assertTrue(opsRepository.adjustStockToKg(farmId, cropId, -1, "Âm").isRejected())
+        assertTrue(opsRepository.adjustStockToKg(farmId, cropId, 20, "Tồn đầu kỳ").isOk())
+        assertEquals(20, opsRepository.observeInventory(farmId).first().first { it.cropId == cropId }.totalKg)
+
+        // Adjust down by 5kg -> ADJUST_OUT
+        assertTrue(opsRepository.adjustStockToKg(farmId, cropId, 15, "Hao hụt").isOk())
+        assertEquals(15, opsRepository.observeInventory(farmId).first().first { it.cropId == cropId }.totalKg)
+
+        // Sell 10kg then void sale -> stock returns to 15kg, second void rejected
+        val sale = (opsRepository.recordSaleFifo(farmId, cropName, 10, 200_000L) as Outcome.Ok).value
+        assertEquals(5, opsRepository.observeInventory(farmId).first().first { it.cropId == cropId }.totalKg)
+        assertTrue(opsRepository.voidSaleAndRestoreStock(sale.id).isOk())
+        assertTrue(opsRepository.voidSaleAndRestoreStock(sale.id).isRejected())
+        assertEquals(15, opsRepository.observeInventory(farmId).first().first { it.cropId == cropId }.totalKg)
+
+        // Void expense excludes it from totalExpenseVnd
+        val exp = (opsRepository.recordExpense(farmId, plantingId, "Vật tư", "Mua nhầm", 75_000L) as Outcome.Ok).value
+        assertEquals(75_000L, opsRepository.observeReportSummary(farmId).first().totalExpenseVnd)
+        assertTrue(opsRepository.voidExpense(exp.id).isOk())
+        assertTrue(opsRepository.voidExpense(exp.id).isRejected())
+        assertEquals(0L, opsRepository.observeReportSummary(farmId).first().totalExpenseVnd)
+    }
+
+    private fun Outcome<*>.isOk(): Boolean = this is Outcome.Ok
     private fun Outcome<*>.isRejected(): Boolean = this is Outcome.Rejected
 }

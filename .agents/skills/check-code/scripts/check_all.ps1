@@ -157,17 +157,43 @@ if ($pitfallHits.Count -gt 0) {
 }
 
 # 1.7 Non-blocking quality warnings (ERD status drift, hardcoded sale price 0L, nested withTransaction)
+function Test-NestedWithTransaction {
+    param([string]$SourceText)
+    $txDepth = 0
+    $braceDepth = 0
+    $txBraceStack = New-Object System.Collections.Generic.Stack[int]
+    $tokens = [regex]::Matches($SourceText, 'withTransaction\s*\{|\{|\}')
+    foreach ($t in $tokens) {
+        $val = $t.Value
+        if ($val -match '^withTransaction') {
+            if ($txDepth -gt 0) { return $true }
+            $braceDepth++
+            $txDepth++
+            $txBraceStack.Push($braceDepth)
+        } elseif ($val -eq '{') {
+            $braceDepth++
+        } elseif ($val -eq '}') {
+            if ($txBraceStack.Count -gt 0 -and $txBraceStack.Peek() -eq $braceDepth) {
+                [void]$txBraceStack.Pop()
+                $txDepth--
+            }
+            if ($braceDepth -gt 0) { $braceDepth-- }
+        }
+    }
+    return $false
+}
+
 $warnHits = @()
 foreach ($f in $ktFiles) {
     $relPath = $f.FullName.Substring($repoRoot.Length + 1)
     $raw = Get-Content -Path $f.FullName -Raw -Encoding UTF8
-    if ($raw -match 'withTransaction\s*\{[\s\S]{0,600}withTransaction\s*\{') {
+    if (Test-NestedWithTransaction -SourceText $raw) {
         $warnHits += ("{0} co dau hieu long database.withTransaction thua" -f $relPath)
     }
     if ($raw -match 'recordSale\([^)]*totalAmountVnd\s*=\s*0L') {
         $warnHits += ("{0} dang truyen totalAmountVnd = 0L (can o nhap gia ban)" -f $relPath)
     }
-    if ($relPath -match 'FarmFullDataLayer\.kt$' -and $raw -match "status\s*=\s*['""](COMPLETED|PAID|VOIDED)['""]") {
+    if ($relPath -match '(FarmFullDataLayer|FarmOperationsRepository|FarmBackupManager)\.kt$' -and $raw -match "status\s*=\s*['""](COMPLETED|PAID|VOIDED)['""]") {
         $warnHits += ("{0} dung status COMPLETED/PAID/VOIDED lech ERD (POSTED/VOID/DONE)" -f $relPath)
     }
 }

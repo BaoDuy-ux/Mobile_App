@@ -1,29 +1,19 @@
 package com.example.agriculture_management.feature.operations
 
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.agriculture_management.core.Outcome
-import com.example.agriculture_management.data.local.ActivityRecordRow
-import com.example.agriculture_management.data.local.CropInventoryBalanceRow
-import com.example.agriculture_management.data.local.FarmOperationsRepository
-import com.example.agriculture_management.data.local.FarmRecordStatus
-import com.example.agriculture_management.data.local.FarmReportSummary
-import com.example.agriculture_management.data.local.HarvestRecordRow
-import com.example.agriculture_management.data.local.ReminderRow
-import com.example.agriculture_management.data.local.StockLotDetailRow
+import com.example.agriculture_management.data.local.dao.ActivityRecordRow
+import com.example.agriculture_management.data.local.dao.CropInventoryBalanceRow
+import com.example.agriculture_management.data.local.dao.FarmReportSummary
+import com.example.agriculture_management.data.local.dao.HarvestRecordRow
+import com.example.agriculture_management.data.local.dao.ReminderRow
+import com.example.agriculture_management.data.local.dao.StockLotDetailRow
 import com.example.agriculture_management.data.local.entity.ExpenseEntity
 import com.example.agriculture_management.data.local.entity.SaleEntity
+import com.example.agriculture_management.data.repository.FarmOperationsRepository
 import com.example.agriculture_management.data.repository.LandPlotRepository
-import com.example.agriculture_management.ui.FarmLog
-import com.example.agriculture_management.ui.FarmState
-import com.example.agriculture_management.ui.Product
-import com.example.agriculture_management.ui.Reminder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,9 +21,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 data class FarmOperationsUiState(
     val activities: List<ActivityRecordRow> = emptyList(),
@@ -335,95 +322,4 @@ internal fun activityTypeToFarmLogKind(type: String): Int = when (type.trim().up
     "HARVEST" -> 0
     "SPRAY" -> 4
     else -> 3
-}
-
-@Composable
-fun BindFarmStateToRoom(
-    state: FarmState,
-    operationsViewModel: FarmOperationsViewModel
-) {
-    val opsState by operationsViewModel.uiState.collectAsState()
-    val dateFormatter = remember { SimpleDateFormat("dd/MM/yyyy", Locale.forLanguageTag("vi-VN")) }
-
-    LaunchedEffect(opsState.inventory) {
-        state.products.clear()
-        state.products.addAll(
-            opsState.inventory.map { item ->
-                Product(name = item.cropName, quantity = item.totalKg)
-            }
-        )
-    }
-
-    LaunchedEffect(opsState.activities, opsState.harvests, opsState.sales, opsState.expenses) {
-        val mergedLogs = mutableListOf<Pair<Long, FarmLog>>()
-
-        opsState.activities
-            .filterNot { it.type.equals("HARVEST", ignoreCase = true) }
-            .forEach { act ->
-                val kind = activityTypeToFarmLogKind(act.type)
-                mergedLogs += act.performedAt to FarmLog(
-                    title = act.title,
-                    detail = "${act.plotName} • ${act.cropName}" +
-                        if (act.note.isNotBlank()) " — ${act.note}" else "",
-                    date = dateFormatter.format(Date(act.performedAt)),
-                    kind = kind,
-                    amount = 0,
-                    plotId = act.plotId,
-                    sourceId = act.id,
-                    activityType = act.type,
-                    activityNote = act.note,
-                    activityPerformedAt = act.performedAt,
-                    canEditCare = true
-                )
-            }
-
-        opsState.harvests.forEach { harv ->
-            mergedLogs += harv.harvestedAt to FarmLog(
-                title = "Thu hoạch ${harv.cropName.lowercase()}",
-                detail = harv.plotName + if (harv.note.isNotBlank()) " • ${harv.note}" else "",
-                date = dateFormatter.format(Date(harv.harvestedAt)),
-                kind = 0,
-                amount = (harv.quantityGrams / 1000L).toInt()
-            )
-        }
-
-        opsState.sales.filter { it.status == FarmRecordStatus.POSTED }.forEach { sale ->
-            val customer = sale.customerName?.takeIf { it.isNotBlank() } ?: "Khách lẻ"
-            mergedLogs += sale.soldAt to FarmLog(
-                title = "Bán nông sản ($customer)",
-                detail = "Đơn hàng #${sale.id.takeLast(5).uppercase()}",
-                date = dateFormatter.format(Date(sale.soldAt)),
-                kind = 1,
-                amount = sale.totalVnd.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-            )
-        }
-
-        opsState.expenses.filter { it.status == FarmRecordStatus.POSTED }.forEach { exp ->
-            mergedLogs += exp.paidAt to FarmLog(
-                title = exp.description,
-                detail = "Danh mục: ${exp.category}",
-                date = dateFormatter.format(Date(exp.paidAt)),
-                kind = 2,
-                amount = exp.amountVnd.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-            )
-        }
-
-        val sorted = mergedLogs.sortedByDescending { it.first }.map { it.second }
-        state.logs.clear()
-        state.logs.addAll(sorted)
-    }
-
-    LaunchedEffect(opsState.reminders) {
-        state.reminders.clear()
-        state.reminders.addAll(
-            opsState.reminders.map { rem ->
-                Reminder(
-                    title = rem.title,
-                    land = rem.plotName ?: "Toàn nông trại",
-                    date = dateFormatter.format(Date(rem.dueAt)),
-                    done = rem.status == FarmRecordStatus.DONE
-                )
-            }
-        )
-    }
 }

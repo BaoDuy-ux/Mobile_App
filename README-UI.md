@@ -1,80 +1,51 @@
 # Nông Sản Xanh — Kotlin / Jetpack Compose
 
-Giao diện Android dựa trên 18 màn hình trong ảnh tham chiếu. Mã giao diện nằm trong `app/src/main/java/com/example/agriculture_management/ui`.
+Ứng dụng Android quản lý nông trại offline-first bằng **Kotlin 2.0.21 · Jetpack Compose · SQLite Room (v4, 13 bảng) · WorkManager**, phát triển từ bộ giao diện tham chiếu trong `ui-review/`. Mã giao diện nằm trong `app/src/main/java/com/example/agriculture_management/ui`.
 
-## Chạy trong Android Studio
+## Cấu hình & Chạy trong Android Studio
 
-1. Mở thư mục **Mobile**, đợi Gradle Sync hoàn tất.
-2. Chọn máy ảo/điện thoại **Android 16 (API 36) trở lên**, đúng cấu hình `minSdk` có sẵn của dự án.
-3. Run cấu hình **app**.
-4. Chọn **Bắt đầu → Bỏ qua → Trải nghiệm giao diện** để mở dữ liệu mẫu.
+1. Mở thư mục gốc của repo, đợi Gradle Sync hoàn tất (`minSdk = 26`, `compileSdk = 36`, `targetSdk = 36`, `JDK 21`).
+2. Chọn máy ảo hoặc điện thoại Android **8.0 (API 26) trở lên**.
+3. Chạy cấu hình **app** (phiên bản hiện tại: `v1.2.0`).
+4. Đăng ký tài khoản mới hoặc đăng nhập (dữ liệu lưu cục bộ bảo mật bằng SHA-256 + salt và cô lập theo từng nông trại trong Room).
 
-Để xem riêng 18 màn hình, mở **ScreenGallery.kt**, chọn **Split/Design** rồi **Build & Refresh**. `FarmScreenPreviewProvider` cung cấp từng màn hình cho Compose Preview.
+Để xem nhanh toàn bộ bộ màn hình tham chiếu trong Android Studio, mở `ui/ScreenGallery.kt`, chọn **Split/Design** rồi **Build & Refresh** (`FarmScreenPreviewProvider` sử dụng fixture preview riêng).
 
-## Màn hình và đường dẫn thao tác
+## Danh sách màn hình & đường dẫn thao tác
 
-| Ảnh mẫu | Màn hình | Cách mở |
+| Màn hình | Chức năng chính | Cách mở |
 |---|---|---|
-| 01 | Splash | Khởi động app |
-| 02 | Onboarding, 4 trang | Bắt đầu |
-| 03 | Đăng nhập | Bỏ qua / hoàn thành giới thiệu |
-| 04 | Tổng quan | Trải nghiệm giao diện |
-| 05 | Thửa đất, lọc trạng thái | Thanh điều hướng |
-| 06 | Chi tiết, 4 tab | Chọn một thửa đất |
-| 07 | Thêm/chỉnh sửa thửa đất | Thửa đất → Thêm / Chi tiết → Chỉnh sửa |
-| 08 | Thêm vụ trồng | Banner trang chủ / Chi tiết / Ghi nhanh |
-| 09 | Ghi nhanh | Trang chủ → Ghi nhanh hoạt động |
-| 10 | Nhật ký, lọc tháng/loại | Thanh điều hướng |
-| 11 | Báo cáo, biểu đồ cột/vòng | Thanh điều hướng |
-| 12 | Kho nông sản | Trang chủ / Ghi nhanh |
-| 13 | Nhắc việc | Trang chủ / Ghi nhanh |
-| 14 | Cài đặt | Biểu tượng bánh răng trên Trang chủ |
-| 15 | Sao lưu | Cài đặt → Sao lưu dữ liệu |
-| 16 | Hồ sơ | Avatar Trang chủ / Cài đặt |
-| 17 | Thêm | Nút ba chấm trên Trang chủ |
-| 18 | Chưa có dữ liệu | Thêm → Xem giao diện khi chưa có dữ liệu; các danh sách rỗng cũng có thông báo |
+| Splash & Onboarding | Giới thiệu ứng dụng | Khởi động lần đầu |
+| Đăng nhập / Đăng ký / Quên mật khẩu | Xác thực cục bộ bằng Email hoặc SĐT (`AuthRepository`) | Bỏ qua / Hoàn thành giới thiệu |
+| Trang chủ (`HomeScreen`) | KPI sản lượng & doanh thu thật từ Room, lối tắt nhanh, hoạt động gần đây | Thanh điều hướng |
+| Thửa đất (`LandListScreen`) | Danh sách thửa đất đang dùng & tab **Đã ẩn** (khôi phục) | Thanh điều hướng |
+| Chi tiết thửa đất (`LandDetailScreen`) | Vụ trồng hiện tại (`PLANNED`/`ACTIVE`), lịch sử vụ, nhật ký & chi phí theo `plotId` | Chọn một thửa đất |
+| Thêm / Sửa thửa đất (`AddLandScreen`) | Nhập thông tin, chọn ảnh thư viện hoặc chụp ảnh camera lưu nội bộ (`plot_images/`) | Thửa đất → Thêm / Chi tiết → Sửa |
+| Quản lý cây trồng (`CropsScreen`) | Thêm/sửa/ẩn/khôi phục loại cây trồng kèm ảnh chụp/thư viện (`crop_images/`) | Trang chủ / Ghi nhanh / Thêm |
+| Thêm vụ trồng (`AddPlantingScreen`) | Chọn thửa đất, cây trồng (có thêm cây nhanh), diện tích, ngày & đặt lịch dự kiến `PLANNED` | Banner / Chi tiết / Ghi nhanh |
+| Ghi nhanh (`QuickActionScreen` & `RecordScreen`) | Thu hoạch, Bán hàng FIFO (tổng tiền + khách hàng), Chi phí, Chăm sóc | Nút Ghi nhanh |
+| Nhật ký (`LogsScreen`) | Nhật ký hợp nhất từ Room, lọc theo loại & tháng động, sửa/xóa chăm sóc, hủy phiếu bán/chi phí | Thanh điều hướng |
+| Báo cáo (`ReportScreen`) | Lọc kỳ động, lợi nhuận ròng, biểu đồ cột theo tháng & biểu đồ tròn theo cây/hạng mục | Thanh điều hướng |
+| Kho nông sản (`InventoryScreen`) | Tồn kho theo nông sản, tab **Theo lô (`StockLot`)**, nhập tồn đầu kỳ & điều chỉnh kho | Trang chủ / Ghi nhanh |
+| Nhắc việc (`RemindersScreen`) | Tạo/sửa/xóa/hoàn thành nhắc việc theo ngày chọn, xin quyền `POST_NOTIFICATIONS`, chạy định kỳ bằng WorkManager | Trang chủ / Ghi nhanh |
+| Cài đặt (`SettingsScreen`) | Bật/tắt & hủy lập lịch WorkManager, hiển thị phiên bản thực, khôi phục bản sao lưu | Biểu tượng cài đặt |
+| Sao lưu (`BackupScreen`) | Tạo bản sao lưu 13 bảng cục bộ, xuất/nhập tệp `.json` có xác thực `schemaVersion` & SHA-256 `checksum` | Cài đặt → Sao lưu dữ liệu |
+| Hồ sơ (`ProfileScreen`) | Sửa hồ sơ cá nhân, sửa tên/địa chỉ nông trại, đổi mật khẩu (ẩn ký tự), đăng xuất | Avatar / Cài đặt |
+| Thêm (`MoreScreen`) | Quản lý cây trồng, xuất nhật ký CSV (UTF-8, chống CSV injection) & PDF từ Room, chia sẻ | Nút Thêm |
 
-## Đã nối tương tác
+## Kiểm thử & CI/CD
 
-- Điều hướng và nút Back Android; giữ trang/form khi xoay màn hình.
-- Chọn ảnh từ thiết bị; thêm/sửa thửa đất; kiểm tra tên và diện tích.
-- Chọn loại cây, diện tích và ngày bằng lịch Android; kiểm tra thời gian và phần đất còn lại.
-- Thu hoạch tăng tồn kho; bán hàng giảm tồn kho và không cho bán quá số lượng hiện có.
-- Thêm chi phí, ghi nhật ký; bộ lọc nhật ký, kho và nhắc việc.
-- Thêm nhắc việc và đánh dấu hoàn thành; sửa tên hiển thị.
-- Lưu dữ liệu giao diện cục bộ, tạo/khôi phục bản sao lưu tại chỗ, xuất JSON.
-- Xuất nhật ký CSV/PDF qua trình chọn tệp của Android; chia sẻ qua bảng chia sẻ hệ thống.
+```powershell
+# Kiểm tra toàn diện (Static checks + Compile + Unit Tests + Lint + Debug APK)
+.\.agents\skills\check-code\scripts\check_all.ps1
 
-## Các tệp chính
+# Báo cáo độ phủ code JaCoCo
+.\gradlew.bat :app:testDebugUnitTest :app:jacocoTestReport
 
-- `GreenFarmApp.kt`: điểm vào Compose và điều hướng.
-- `FarmDesign.kt`: màu, chữ, thẻ, nút, form, logo lá và minh họa vector Canvas.
-- `WelcomeScreens.kt`: mở đầu, giới thiệu, đăng nhập.
-- `FarmScreens.kt`: tổng quan, thửa đất, vụ trồng, trạng thái trống.
-- `ActivityScreens.kt`: ghi nhanh, nhật ký, báo cáo, kho, nhắc việc.
-- `SettingsScreens.kt`: cài đặt, sao lưu, hồ sơ, tiện ích.
-- `FarmState.kt`: dữ liệu mẫu và lưu cục bộ cho giao diện; độc lập với các lớp domain/recovery hiện có.
-- `ScreenGallery.kt`: bộ Preview cho 18 màn hình.
-
-## Phạm vi bản giao diện
-
-Minh họa nông trại và rau/cà chua/ớt được dựng lại bằng vector, không phải ảnh gốc. Icon chức năng dùng Material; bố cục co giãn và cuộn để dùng trên điện thoại nhỏ.
-
-Đăng nhập email/Google/Apple, đăng ký, đổi mật khẩu, thông báo hệ thống và đồng bộ đám mây **chưa kết nối dịch vụ thật**. Nút tương ứng giải thích rõ trạng thái. Báo cáo và hai chỉ số sản lượng/doanh thu trên Trang chủ dùng **số liệu minh họa**. Các danh sách và thao tác ghi nhanh lưu thật trên thiết bị.
-
-Sao lưu tại chỗ giữ một phiên bản gần nhất; tệp JSON xuất ra giúp lưu nhiều phiên bản. Ảnh dùng URI thư viện của thiết bị, chưa được đóng gói trong sao lưu. Nút Khôi phục dùng bản tại chỗ, chưa nhập JSON từ thiết bị khác.
-
-Chưa nối `FarmState` với repository/domain có sẵn vì các lớp này đang là khung. Khi triển khai nghiệp vụ thật, chuyển trạng thái màn hình sang ViewModel/StateFlow, nối repository/Room và dịch vụ xác thực/thông báo.
-
-## Kiểm tra
-
-```text
-gradlew.bat :app:assembleDebug :app:testDebugUnitTest
-gradlew.bat :app:connectedDebugAndroidTest
+# Chạy Android Instrumented Tests (yêu cầu Emulator / thiết bị kết nối adb)
+.\gradlew.bat :app:connectedDebugAndroidTest
 ```
 
-`ComposeFlowTest` kiểm tra luồng vào danh sách đất, kiểm tra form, giới hạn tồn kho, lưu/khôi phục và dựng đủ 18 màn hình. Dữ liệu kiểm thử sử dụng vùng lưu riêng. Ảnh kiểm tra được tạo trong thư mục `ui-review` thuộc external files của ứng dụng kiểm thử.
-
-Kết quả kiểm tra trên máy này: tạo APK thành công, 3 unit test và 6 kiểm thử trên máy giả lập đều đạt; Android Lint không có lỗi. Các ảnh chụp riêng từng màn hình đã được sao chép vào **Mobile/ui-review**. Ảnh riêng không bao gồm thanh điều hướng chung; thanh điều hướng có trong app khi chạy bình thường. Máy giả lập sẵn có mang tên API 36 nhưng thực tế dùng system image Android 17.
-
-Cấu hình Compose Compiler dùng cùng phiên bản Kotlin theo [hướng dẫn Android](https://developer.android.com/develop/ui/compose/setup-compose-dependencies-and-compiler). Giữ nguyên cấu hình SDK của dự án.
+- **GitHub Actions CI (`.github/workflows/android-ci.yml`):** tự động chạy Static Checks, biên dịch 3 target (`main`, `test`, `androidTest`), JVM Unit Tests + JaCoCo Coverage, Android Lint, Debug APK và kiểm tra Release build trên mỗi PR/push.
+- **Android Instrumented Tests (`.github/workflows/android-instrumented-tests.yml`):** chạy toàn bộ Room & Compose UI tests trên Emulator khi gắn nhãn `run-emulator-tests` vào PR, chạy thủ công hoặc lịch hàng tuần.
+- **GitHub Actions CD (`.github/workflows/android-cd.yml`):** tự động đóng gói APK/AAB kèm `SHA256SUMS.txt` và phát hành GitHub Release khi tạo tag `v*.*.*`.
