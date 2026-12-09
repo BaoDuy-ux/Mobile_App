@@ -11,11 +11,11 @@ import com.example.agriculture_management.data.local.dao.LandPlotDao
 import com.example.agriculture_management.data.local.dao.UserDao
 import com.example.agriculture_management.data.local.dao.CropDao
 import com.example.agriculture_management.data.local.dao.PlantingDao
-import com.example.agriculture_management.data.local.ActivityDao
-import com.example.agriculture_management.data.local.HarvestAndInventoryDao
-import com.example.agriculture_management.data.local.FinanceDao
-import com.example.agriculture_management.data.local.ReminderDao
-import com.example.agriculture_management.data.local.ReportDao
+import com.example.agriculture_management.data.local.dao.ActivityDao
+import com.example.agriculture_management.data.local.dao.HarvestAndInventoryDao
+import com.example.agriculture_management.data.local.dao.FinanceDao
+import com.example.agriculture_management.data.local.dao.ReminderDao
+import com.example.agriculture_management.data.local.dao.ReportDao
 
 @Database(
     entities = [

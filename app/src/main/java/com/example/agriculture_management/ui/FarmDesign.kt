@@ -136,11 +136,13 @@ fun Tabs(items: List<String>, selected: Int, onSelect: (Int) -> Unit) {
 @Composable
 fun Field(label: String, value: String, onChange: (String) -> Unit, placeholder: String = "", lines: Int = 1,
           keyboardType: androidx.compose.ui.text.input.KeyboardType = androidx.compose.ui.text.input.KeyboardType.Text,
+          visualTransformation: androidx.compose.ui.text.input.VisualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
           trailing: (@Composable () -> Unit)? = null) {
     Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 8.dp))
     OutlinedTextField(value, onChange, Modifier.fillMaxWidth().padding(bottom = 17.dp),
         placeholder = { Text(placeholder, color = Muted, fontSize = 13.sp) }, shape = RoundedCornerShape(12.dp),
         singleLine = lines == 1, minLines = lines, trailingIcon = trailing,
+        visualTransformation = visualTransformation,
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = keyboardType),
         colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = Line, focusedBorderColor = Forest,
             unfocusedContainerColor = Color.White, focusedContainerColor = Color.White))

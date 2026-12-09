@@ -34,7 +34,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.agriculture_management.data.local.FarmReportSummary
+import com.example.agriculture_management.data.local.dao.FarmReportSummary
 import com.example.agriculture_management.data.local.entity.ExpenseEntity
 import com.example.agriculture_management.platform.file.CropImageStore
 import kotlinx.coroutines.launch

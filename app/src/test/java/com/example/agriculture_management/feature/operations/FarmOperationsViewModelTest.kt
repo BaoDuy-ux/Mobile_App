@@ -3,8 +3,8 @@ package com.example.agriculture_management.feature.operations
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import com.example.agriculture_management.data.local.FarmOperationsRepository
-import com.example.agriculture_management.data.local.FarmRecordStatus
+import com.example.agriculture_management.data.repository.FarmOperationsRepository
+import com.example.agriculture_management.data.repository.FarmRecordStatus
 import com.example.agriculture_management.data.local.database.FarmDatabase
 import com.example.agriculture_management.data.repository.LandPlotRepository
 import com.example.agriculture_management.data.repository.PlantingRepository

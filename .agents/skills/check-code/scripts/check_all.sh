@@ -136,10 +136,14 @@ if [ -d "app/src" ]; then
   if grep -rnE 'recordSale\([^)]*totalAmountVnd[[:space:]]*=[[:space:]]*0L' app/src --include='*.kt' >/dev/null 2>&1; then
     WARNINGS="${WARNINGS}       - ActivityScreens.kt dang truyen totalAmountVnd = 0L (can o nhap gia ban)"$'\n'
   fi
-  if [ -f "app/src/main/java/com/example/agriculture_management/data/local/FarmFullDataLayer.kt" ] && \
-     grep -qE "status[[:space:]]*=[[:space:]]*['\"](COMPLETED|PAID|VOIDED)['\"]" "app/src/main/java/com/example/agriculture_management/data/local/FarmFullDataLayer.kt"; then
-    WARNINGS="${WARNINGS}       - FarmFullDataLayer.kt dung status COMPLETED/PAID/VOIDED lech ERD (POSTED/VOID/DONE)"$'\n'
-  fi
+  for repo_file in \
+    "app/src/main/java/com/example/agriculture_management/data/local/FarmFullDataLayer.kt" \
+    "app/src/main/java/com/example/agriculture_management/data/repository/FarmOperationsRepository.kt" \
+    "app/src/main/java/com/example/agriculture_management/data/repository/FarmBackupManager.kt"; do
+    if [ -f "$repo_file" ] && grep -qE "status[[:space:]]*=[[:space:]]*['\"](COMPLETED|PAID|VOIDED)['\"]" "$repo_file"; then
+      WARNINGS="${WARNINGS}       - $(basename "$repo_file") dung status COMPLETED/PAID/VOIDED lech ERD (POSTED/VOID/DONE)"$'\n'
+    fi
+  done
 fi
 
 if [ -n "$WARNINGS" ]; then

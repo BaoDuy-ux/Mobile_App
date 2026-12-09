@@ -36,8 +36,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import com.example.agriculture_management.data.local.FarmRecordStatus
-import com.example.agriculture_management.data.local.ReminderRow
+import com.example.agriculture_management.data.local.dao.ReminderRow
+import com.example.agriculture_management.data.repository.FarmRecordStatus
 import com.example.agriculture_management.domain.model.CropOption
 import com.example.agriculture_management.domain.model.PlantingSummary
 import com.example.agriculture_management.feature.operations.FarmOperationsUiState

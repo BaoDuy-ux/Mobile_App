@@ -13,8 +13,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.agriculture_management.data.local.FarmOperationsRepository
-import com.example.agriculture_management.data.local.FarmRecordStatus
+import com.example.agriculture_management.data.repository.FarmOperationsRepository
+import com.example.agriculture_management.data.repository.FarmRecordStatus
 import com.example.agriculture_management.data.local.database.FarmDatabaseProvider
 import com.example.agriculture_management.data.repository.AuthRepository
 import com.example.agriculture_management.data.repository.LandPlotRepository

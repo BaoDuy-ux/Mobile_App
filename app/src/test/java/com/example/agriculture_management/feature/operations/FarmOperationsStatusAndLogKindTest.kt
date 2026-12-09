@@ -1,6 +1,6 @@
 package com.example.agriculture_management.feature.operations
 
-import com.example.agriculture_management.data.local.FarmRecordStatus
+import com.example.agriculture_management.data.repository.FarmRecordStatus
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

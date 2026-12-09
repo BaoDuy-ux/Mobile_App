@@ -102,6 +102,19 @@ class FarmState(
         lands.clear();lands.addAll(loadedLands);logs.clear();logs.addAll(loadedLogs)
         products.clear();products.addAll(loadedProducts);reminders.clear();reminders.addAll(loadedReminders)
     }
+    fun savePreferences() {
+        preferences.edit()
+            .putString("name", name)
+            .putBoolean("notifications", notifications)
+            .putString("backup_date", backupDate)
+            .apply()
+    }
+
+    fun recordBackupDate(date: String = today()) {
+        backupDate = date
+        preferences.edit().putString("backup_date", backupDate).apply()
+    }
+
     fun save() { preferences.edit().putString("data",snapshot()).putString("name",name).putBoolean("notifications",notifications).apply() }
     fun backup() { backupDate = today(); preferences.edit().putString("backup",snapshot()).putString("backup_date",backupDate).apply() }
     fun restore(): Boolean {
