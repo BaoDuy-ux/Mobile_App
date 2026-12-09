@@ -35,7 +35,7 @@ class ComposeFlowTest {
         compose.setContent { GreenFarmApp(state) }
         compose.onNodeWithText("Bắt đầu").performClick()
         compose.onNodeWithText("Bỏ qua").performClick()
-        compose.onNodeWithText("Đăng nhập", useUnmergedTree = true).assertIsDisplayed()
+        compose.onAllNodesWithText("Đăng nhập").onFirst().assertIsDisplayed()
         compose.onNodeWithText("Chưa có tài khoản? Đăng ký ngay").assertIsDisplayed()
     }
 
