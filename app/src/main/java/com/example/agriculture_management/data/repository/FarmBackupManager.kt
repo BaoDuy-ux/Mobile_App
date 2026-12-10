@@ -101,7 +101,7 @@ class FarmBackupManager(
                 put(JSONObject().apply {
                     put("id", a.id); put("plantingId", a.plantingId); put("type", a.type)
                     put("title", a.title); put("performedAt", a.performedAt)
-                    put("note", a.note); put("createdAt", a.createdAt)
+                    put("note", a.note); put("photoUri", a.photoUri); put("createdAt", a.createdAt)
                 })
             }
         })
@@ -109,7 +109,7 @@ class FarmBackupManager(
             for (h in inventoryDao.listAllHarvests()) {
                 put(JSONObject().apply {
                     put("id", h.id); put("plantingId", h.plantingId); put("quantityGrams", h.quantityGrams)
-                    put("harvestedAt", h.harvestedAt); put("note", h.note); put("createdAt", h.createdAt)
+                    put("harvestedAt", h.harvestedAt); put("note", h.note); put("photoUri", h.photoUri); put("createdAt", h.createdAt)
                 })
             }
         })
@@ -327,6 +327,7 @@ class FarmBackupManager(
                     title = o.getString("title"),
                     performedAt = o.getLong("performedAt"),
                     note = o.optString("note", ""),
+                    photoUri = o.optString("photoUri").takeIf { it.isNotEmpty() && !o.isNull("photoUri") },
                     createdAt = o.optLong("createdAt", now)
                 )
             },
@@ -337,6 +338,7 @@ class FarmBackupManager(
                     quantityGrams = o.getLong("quantityGrams"),
                     harvestedAt = o.getLong("harvestedAt"),
                     note = o.optString("note", ""),
+                    photoUri = o.optString("photoUri").takeIf { it.isNotEmpty() && !o.isNull("photoUri") },
                     createdAt = o.optLong("createdAt", now)
                 )
             },
@@ -415,7 +417,7 @@ class FarmBackupManager(
     }
 
     companion object {
-        const val SUPPORTED_SCHEMA_VERSION = 4
+        const val SUPPORTED_SCHEMA_VERSION = 5
         const val CHECKSUM_ALGORITHM = "SHA-256"
 
         val TABLE_KEYS = listOf(

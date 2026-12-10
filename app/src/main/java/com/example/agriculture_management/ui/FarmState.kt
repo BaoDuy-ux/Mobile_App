@@ -27,7 +27,8 @@ data class FarmLog(
     val activityType: String = "",
     val activityNote: String = "",
     val activityPerformedAt: Long = 0L,
-    val canEditCare: Boolean = false
+    val canEditCare: Boolean = false,
+    val photoUri: String? = null
 )
 data class Product(val name: String, val quantity: Int)
 data class Reminder(val title: String, val land: String, val date: String, val done: Boolean = false)

@@ -14,7 +14,11 @@ object FarmDatabaseProvider {
                 FarmDatabase::class.java,
                 "nong_san_xanh.db"
             )
-                .addMigrations(FarmDatabase.MIGRATION_2_3, FarmDatabase.MIGRATION_3_4)
+                .addMigrations(
+                    FarmDatabase.MIGRATION_2_3,
+                    FarmDatabase.MIGRATION_3_4,
+                    FarmDatabase.MIGRATION_4_5
+                )
                 .fallbackToDestructiveMigrationOnDowngrade(true)
                 .build()
                 .also { instance = it }

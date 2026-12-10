@@ -251,6 +251,7 @@ fun ProfileScreen(
     },
     onUpdateFarm: (name: String, address: String, onDone: () -> Unit) -> Unit = { _, _, done -> done() },
     onChangePassword: (currentPassword: String, newPassword: String, onDone: () -> Unit) -> Unit = { _, _, done -> done() },
+    onNavigate: ((Screen) -> Unit)? = null,
     logout: () -> Unit
 ) {
     val shownName = user?.displayName?.ifBlank { state.name } ?: state.name.ifBlank { "Nhà nông" }
@@ -315,6 +316,17 @@ fun ProfileScreen(
                 editFarmName = farmName
                 editFarmAddress = farmAddress
                 editFarm = true
+            }
+        }
+        if (onNavigate != null) {
+            Section("Tiện ích & Cài đặt")
+            FarmCard {
+                MenuRow(Icons.Outlined.EditNote, "Nhật ký nông trại") { onNavigate(Screen.Logs) }; HorizontalDivider(color = Line)
+                MenuRow(Icons.Outlined.Eco, "Quản lý loại cây trồng") { onNavigate(Screen.Crops) }; HorizontalDivider(color = Line)
+                MenuRow(Icons.Outlined.Inventory2, "Kho nông sản") { onNavigate(Screen.Inventory) }; HorizontalDivider(color = Line)
+                MenuRow(Icons.Outlined.NotificationsNone, "Nhắc việc") { onNavigate(Screen.Reminders) }; HorizontalDivider(color = Line)
+                MenuRow(Icons.Outlined.Settings, "Cài đặt & Sao lưu") { onNavigate(Screen.Settings) }; HorizontalDivider(color = Line)
+                MenuRow(Icons.Outlined.FileDownload, "Xuất CSV / PDF & Khác") { onNavigate(Screen.More) }
             }
         }
         Spacer(Modifier.height(24.dp))

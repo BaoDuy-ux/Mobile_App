@@ -11,6 +11,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -40,6 +41,7 @@ import com.example.agriculture_management.platform.file.CropImageStore
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -301,93 +303,426 @@ fun HomeScreen(
     go: (Screen) -> Unit,
     detail: (String) -> Unit,
     lands: List<Land> = state.lands,
-    displayName: String = state.name.ifBlank { "Nhà nông" },
+    displayName: String = state.name.ifBlank { "Anh Nông Dân" },
     farmName: String = "",
     cropsCount: Int = 0,
     report: FarmReportSummary = FarmReportSummary(),
-    recentLogs: List<FarmLog> = state.logs
+    recentLogs: List<FarmLog> = state.logs,
+    plantings: List<com.example.agriculture_management.domain.model.PlantingSummary> = emptyList(),
+    cropPhotos: Map<String, String?> = emptyMap(),
+    inventoryTotalKg: Int = state.products.sumOf { it.quantity },
+    pendingReminders: Int = state.reminders.count { !it.done },
+    onQuickRecord: (Int) -> Unit = { go(Screen.QuickAction) }
 ) {
     val vndFormatter = remember { NumberFormat.getIntegerInstance(Locale.forLanguageTag("vi-VN")) }
+    val greeting = remember { vietnameseGreeting(LocalTime.now().hour) }
+    val todayLine = remember { vietnameseFullDate(LocalDate.now()) }
+
     val harvestKgText = remember(report.totalHarvestGrams) {
         val kg = report.totalHarvestGrams / 1000.0
-        if (report.totalHarvestGrams % 1000L == 0L) "${(report.totalHarvestGrams / 1000L)} kg"
+        if (report.totalHarvestGrams % 1000L == 0L) "${report.totalHarvestGrams / 1000L} kg"
         else String.format(Locale.forLanguageTag("vi-VN"), "%.1f kg", kg)
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(if (farmName.isBlank()) "Xin chào," else farmName, color = Muted, fontSize = 12.sp)
-                Text("$displayName 👋", style = MaterialTheme.typography.titleLarge)
-            }
-            IconButton(onClick = { go(Screen.Profile) }, modifier = Modifier.clip(CircleShape).background(Pale)) { LeafMark(Modifier.size(30.dp)) }
-        }
+
+    val harvestGrowth = remember(report.monthlyHarvest) {
+        val ordered = report.monthlyHarvest.sortedBy { it.yearMonth }
+        if (ordered.size >= 2) {
+            computeGrowthPercent(ordered.last().totalGrams, ordered[ordered.lastIndex - 1].totalGrams)
+        } else null
+    }
+    val revenueGrowth = remember(report.monthlyRevenue) {
+        val ordered = report.monthlyRevenue.sortedBy { it.yearMonth }
+        if (ordered.size >= 2) {
+            computeGrowthPercent(ordered.last().totalVnd, ordered[ordered.lastIndex - 1].totalVnd)
+        } else null
+    }
+    val expenseGrowth = remember(report.monthlyExpense) {
+        val ordered = report.monthlyExpense.sortedBy { it.yearMonth }
+        if (ordered.size >= 2) {
+            computeGrowthPercent(ordered.last().totalVnd, ordered[ordered.lastIndex - 1].totalVnd)
+        } else null
+    }
+
+    val harvestSpark = remember(report.monthlyHarvest) {
+        report.monthlyHarvest.sortedBy { it.yearMonth }.map { it.totalGrams.toFloat() }
+    }
+    val revenueSpark = remember(report.monthlyRevenue) {
+        report.monthlyRevenue.sortedBy { it.yearMonth }.map { it.totalVnd.toFloat() }
+    }
+    val expenseSpark = remember(report.monthlyExpense) {
+        report.monthlyExpense.sortedBy { it.yearMonth }.map { it.totalVnd.toFloat() }
+    }
+
+    val featuredPlanting = remember(plantings) {
+        plantings.firstOrNull { it.status == "ACTIVE" } ?: plantings.firstOrNull()
+    }
+    val featuredPlotName = remember(featuredPlanting, lands) {
+        featuredPlanting?.let { p -> lands.firstOrNull { it.id == p.plotId }?.name } ?: ""
+    }
+    val featuredProgress = remember(featuredPlanting) {
+        featuredPlanting?.let { computePlantingProgress(it.plantedOn, it.expectedHarvestOn) }
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp)
+    ) {
+        // Top Header: Avatar + Greeting + Notification Bell
         Row(
-            Modifier.fillMaxWidth().padding(top = 24.dp).clip(RoundedCornerShape(16.dp)).background(Pale).clickable { go(Screen.AddPlanting) }.padding(18.dp),
-            verticalAlignment = Alignment.CenterVertically
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            LeafMark(Modifier.size(43.dp)); Spacer(Modifier.width(16.dp))
-            Column { Text("Mùa vụ mới đang chờ!", fontWeight = FontWeight.SemiBold); Text("Bắt đầu ghi nhật ký hôm nay", fontSize = 12.sp, color = Forest) }
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(Pale)
+                    .clickable { go(Screen.Profile) },
+                contentAlignment = Alignment.Center
+            ) {
+                FarmArt(Modifier.fillMaxSize(), farmer = true)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(greeting, color = Muted, fontSize = 12.sp)
+                Text(
+                    "$displayName!",
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1
+                )
+                Text(
+                    if (farmName.isNotBlank()) "$todayLine • $farmName" else todayLine,
+                    color = Muted,
+                    fontSize = 11.sp,
+                    maxLines = 1
+                )
+            }
+            Box {
+                IconButton(
+                    onClick = { go(Screen.Reminders) },
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                ) {
+                    Icon(Icons.Outlined.NotificationsNone, "Nhắc việc", tint = Ink, modifier = Modifier.size(22.dp))
+                }
+                if (pendingReminders > 0) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 8.dp, end = 8.dp)
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(Coral)
+                    )
+                }
+            }
         }
-        Section("Tổng quan hôm nay")
+
+        Spacer(Modifier.height(14.dp))
+
+        // Scenic Hero Banner
+        HeroFarmBanner()
+
+        Spacer(Modifier.height(14.dp))
+
+        // Active Season Progress Card ("Vụ mùa hiện tại")
+        FarmCard(
+            Modifier.clickable {
+                if (featuredPlanting != null) detail(featuredPlanting.plotId)
+                else go(Screen.AddPlanting)
+            }
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Vụ mùa hiện tại", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = Ink)
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "Xem chi tiết", tint = Muted, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.height(10.dp))
+            if (featuredPlanting != null && featuredProgress != null) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CropThumbnail(
+                        name = featuredPlanting.cropName,
+                        photoUri = cropPhotos[featuredPlanting.cropId],
+                        modifier = Modifier.size(46.dp)
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            if (featuredPlotName.isNotBlank()) "${featuredPlanting.cropName} - $featuredPlotName"
+                            else featuredPlanting.cropName,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            color = Ink
+                        )
+                        val remainText = when {
+                            featuredPlanting.status == "PLANNED" -> "Dự kiến ${featuredProgress.plantedDisplay}"
+                            featuredProgress.daysRemaining > 0 -> "Từ ${featuredProgress.plantedDisplay} • Còn ${featuredProgress.daysRemaining} ngày"
+                            else -> "Từ ${featuredProgress.plantedDisplay} • Sẵn sàng thu hoạch"
+                        }
+                        Text(remainText, fontSize = 11.sp, color = Muted)
+                    }
+                    CircularProgressRing(
+                        percent = featuredProgress.percent,
+                        size = 54.dp,
+                        strokeWidth = 5.5.dp,
+                        activeColor = if (featuredPlanting.status == "PLANNED") Violet else Forest
+                    )
+                }
+            } else {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    IconTile(Icons.Outlined.Spa, Forest, 44)
+                    Column(Modifier.weight(1f)) {
+                        Text("Chưa có vụ mùa đang trồng", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                        Text(
+                            if (lands.isEmpty()) "Nhấn để thêm thửa đất & bắt đầu trồng trọt ($cropsCount loại cây)"
+                            else "Nhấn để tạo vụ mùa mới trên ${lands.size} thửa đất của bạn",
+                            fontSize = 11.sp,
+                            color = Forest
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // 2x2 KPI Stats Grid with Mini Sparklines
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Metric("${lands.count { it.crop.isNotBlank() }}", "Thửa đất đang trồng", Icons.Outlined.Assignment, Forest, Modifier.weight(1f)) { go(Screen.Lands) }
-            Metric("$cropsCount", "Loại cây trồng", Icons.Outlined.Eco, Leaf, Modifier.weight(1f)) { go(Screen.Crops) }
+            KpiSparkCard(
+                title = "Sản lượng",
+                value = harvestKgText,
+                icon = Icons.Outlined.Eco,
+                accentColor = Forest,
+                cardTint = Color(0xFFE7F3E2),
+                growthPercent = harvestGrowth,
+                sparkPoints = harvestSpark,
+                modifier = Modifier.weight(1f)
+            ) { go(Screen.Report) }
+            KpiSparkCard(
+                title = "Doanh thu",
+                value = "${vndFormatter.format(report.totalRevenueVnd)} đ",
+                icon = Icons.Outlined.MonetizationOn,
+                accentColor = Color(0xFFD6982B),
+                cardTint = Color(0xFFFCF3DC),
+                growthPercent = revenueGrowth,
+                sparkPoints = revenueSpark,
+                modifier = Modifier.weight(1f)
+            ) { go(Screen.Report) }
         }
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Metric(harvestKgText, "Tổng sản lượng", Icons.Outlined.LocalFlorist, Color(0xFFD5A04D), Modifier.weight(1f)) { go(Screen.Report) }
-            Metric("${vndFormatter.format(report.totalRevenueVnd)} đ", "Tổng doanh thu", Icons.Outlined.AccountBalanceWallet, Forest, Modifier.weight(1f)) { go(Screen.Report) }
+            KpiSparkCard(
+                title = "Chi phí",
+                value = "${vndFormatter.format(report.totalExpenseVnd)} đ",
+                icon = Icons.Outlined.AccountBalanceWallet,
+                accentColor = Coral,
+                cardTint = Color(0xFFFBEAE7),
+                growthPercent = expenseGrowth,
+                sparkPoints = expenseSpark,
+                modifier = Modifier.weight(1f)
+            ) { go(Screen.Report) }
+            KpiSparkCard(
+                title = "Tồn kho",
+                value = "${number(inventoryTotalKg)} kg",
+                icon = Icons.Outlined.Inventory2,
+                accentColor = Color(0xFF3E84C2),
+                cardTint = Color(0xFFE5F1FB),
+                growthPercent = if (inventoryTotalKg > 0) null else 0,
+                sparkPoints = listOf(0.3f, 0.45f, 0.4f, 0.7f, 0.65f),
+                modifier = Modifier.weight(1f)
+            ) { go(Screen.Inventory) }
         }
+
+        // Quick Actions ("Thao tác nhanh" — 4 tiles)
+        Section("Thao tác nhanh")
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            QuickShortcutTile("Thêm nhật ký", Icons.Outlined.EditNote, Forest, Color(0xFFE8F3E3), Modifier.weight(1f)) {
+                onQuickRecord(3)
+            }
+            QuickShortcutTile("Bán hàng", Icons.Outlined.ShoppingCart, Color(0xFFD88A28), Color(0xFFFCF2DD), Modifier.weight(1f)) {
+                onQuickRecord(1)
+            }
+            QuickShortcutTile("Thu hoạch", Icons.Outlined.Agriculture, Forest, Color(0xFFE8F3E3), Modifier.weight(1f)) {
+                onQuickRecord(0)
+            }
+            QuickShortcutTile("Khác", Icons.Outlined.MoreHoriz, Ink, Color(0xFFEDF0EA), Modifier.weight(1f)) {
+                go(Screen.QuickAction)
+            }
+        }
+
+        // Recent Activities ("Hoạt động gần đây")
         Section("Hoạt động gần đây", "Xem tất cả") { go(Screen.Logs) }
         if (recentLogs.isEmpty()) {
-            FarmCard {
+            FarmCard(Modifier.clickable { onQuickRecord(0) }) {
                 Text("Chưa có hoạt động nào.", fontWeight = FontWeight.Medium)
-                Text("Nhấn \"Ghi nhanh hoạt động\" để ghi thu hoạch, bán hàng hoặc chi phí.", fontSize = 12.sp, color = Muted)
-            }
-            Spacer(Modifier.height(9.dp))
-        } else {
-            recentLogs.take(2).forEach { LogCard(it); Spacer(Modifier.height(9.dp)) }
-        }
-        PrimaryButton("＋  Ghi nhanh hoạt động", pale = true) { go(Screen.QuickAction) }
-        Section("Nông trại của bạn", "Quản lý") { go(Screen.Lands) }
-        if (lands.isEmpty()) {
-            FarmCard(Modifier.clickable { go(Screen.AddLand) }) {
-                Text("Chưa có thửa đất nào", fontWeight = FontWeight.SemiBold)
-                Text("Nhấn để thêm thửa đất đầu tiên cho nông trại.", fontSize = 12.sp, color = Forest)
+                Text("Nhấn nút + bên dưới để ghi thu hoạch, bán hàng, nhật ký hoặc chi phí.", fontSize = 12.sp, color = Muted)
             }
         } else {
-            lands.take(2).forEach { LandRow(it) { detail(it.id) }; Spacer(Modifier.height(10.dp)) }
+            recentLogs.take(3).forEach {
+                LogCard(it)
+                Spacer(Modifier.height(10.dp))
+            }
         }
-        Row(Modifier.padding(top = 18.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = { go(Screen.Crops) }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Cây trồng", fontSize = 12.sp) }
-            TextButton(onClick = { go(Screen.Inventory) }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Kho hàng", fontSize = 12.sp) }
-            TextButton(onClick = { go(Screen.Reminders) }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Nhắc việc", fontSize = 12.sp) }
-            IconButton(onClick = { go(Screen.Settings) }) { Icon(Icons.Outlined.Settings, "Cài đặt", tint = Forest) }
-            IconButton(onClick = { go(Screen.More) }) { Icon(Icons.Outlined.MoreHoriz, "Thêm", tint = Forest) }
-        }
+        Spacer(Modifier.height(12.dp))
     }
 }
 
 @Composable
-private fun Metric(value: String,label: String,icon: androidx.compose.ui.graphics.vector.ImageVector,color: Color,modifier: Modifier,onClick:()->Unit) {
-    FarmCard(modifier.clickable(onClick=onClick)) {
-        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)) {
-            IconTile(icon,color,30)
-            Column(Modifier.weight(1f)) { Text(value,fontSize=17.sp,fontWeight=FontWeight.Bold);Text(label,fontSize=10.sp,color=Muted) }
+private fun QuickShortcutTile(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: Color,
+    tileBg: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color.White)
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp, horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        Box(
+            Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(tileBg),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, label, tint = tint, modifier = Modifier.size(21.dp))
         }
+        Text(label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Ink, maxLines = 1)
     }
 }
 
 @Composable
-fun LandRow(land: Land, onClick:()->Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White).clickable(onClick=onClick).padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
-        LandImage(land,Modifier.size(85.dp));Spacer(Modifier.width(13.dp))
-        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)) {
-            Text(land.name,fontWeight=FontWeight.SemiBold,fontSize=15.sp)
-            Badge(if(land.crop.isBlank()) "Để trống" else "Đang trồng",if(land.crop.isBlank()) Muted else Forest)
-            Text("${number(land.area)} m² | ${land.crop.ifBlank { "Chưa trồng" }}",fontSize=11.sp,color=Muted)
+fun LandRow(
+    land: Land,
+    primaryPlanting: com.example.agriculture_management.domain.model.PlantingSummary? = null,
+    hasCompletedHistory: Boolean = false,
+    onClick: () -> Unit
+) {
+    val statusLabel: String
+    val statusColor: Color
+    val statusBg: Color
+    when {
+        primaryPlanting?.status == "ACTIVE" -> {
+            statusLabel = "Đang trồng"
+            statusColor = Forest
+            statusBg = Color(0xFFE7F3E2)
         }
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight,null,Modifier.size(19.dp),tint=Muted)
+        primaryPlanting?.status == "PLANNED" -> {
+            statusLabel = "Chuẩn bị trồng"
+            statusColor = Color(0xFFC48215)
+            statusBg = Color(0xFFFCF3DC)
+        }
+        hasCompletedHistory -> {
+            statusLabel = "Đã thu hoạch"
+            statusColor = Color(0xFF566B5E)
+            statusBg = Color(0xFFECEFE9)
+        }
+        land.crop.isNotBlank() -> {
+            statusLabel = "Đang trồng"
+            statusColor = Forest
+            statusBg = Color(0xFFE7F3E2)
+        }
+        else -> {
+            statusLabel = "Để trống"
+            statusColor = Muted
+            statusBg = Color(0xFFF0F2ED)
+        }
+    }
+
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.White)
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(92.dp)) {
+            LandImage(land, Modifier.fillMaxSize())
+            Box(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(Color(0xB31B261A))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    "${number(land.area)} m²",
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+        Spacer(Modifier.width(13.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(land.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Ink, modifier = Modifier.weight(1f))
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = Muted)
+            }
+            Text(
+                primaryPlanting?.cropName ?: land.crop.ifBlank { "Chưa chọn cây trồng" },
+                fontSize = 12.sp,
+                color = Muted,
+                maxLines = 1
+            )
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(statusBg)
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(statusColor))
+                Text(statusLabel, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = statusColor)
+            }
+            if (primaryPlanting != null) {
+                if (primaryPlanting.status == "PLANNED") {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Outlined.CalendarMonth, null, tint = Muted, modifier = Modifier.size(12.dp))
+                        Text("Dự kiến: ${plantingDate(primaryPlanting.plantedOn)}", fontSize = 10.sp, color = Muted)
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Outlined.CalendarMonth, null, tint = Muted, modifier = Modifier.size(12.dp))
+                        Text("Gieo trồng: ${plantingDate(primaryPlanting.plantedOn)}", fontSize = 10.sp, color = Muted)
+                    }
+                    Text("Thu hoạch: ${plantingDate(primaryPlanting.expectedHarvestOn)}", fontSize = 10.sp, color = Muted, modifier = Modifier.padding(start = 16.dp))
+                }
+            } else if (land.crop.isNotBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(Icons.Outlined.CalendarMonth, null, tint = Muted, modifier = Modifier.size(12.dp))
+                    Text("Gieo trồng: ${land.planted} • Thu hoạch: ${land.harvest}", fontSize = 10.sp, color = Muted)
+                }
+            }
+        }
     }
 }
 
@@ -399,25 +734,130 @@ fun LandListScreen(
     detail: (String) -> Unit,
     lands: List<Land> = state.lands,
     archivedLands: List<Land> = emptyList(),
-    onRestorePlot: ((String) -> Unit)? = null
+    onRestorePlot: ((String) -> Unit)? = null,
+    plantings: List<com.example.agriculture_management.domain.model.PlantingSummary> = emptyList(),
+    plantingHistory: List<com.example.agriculture_management.domain.model.PlantingSummary> = emptyList(),
+    addPlanting: () -> Unit = add,
+    openCrops: () -> Unit = {}
 ) {
     var selected by rememberSaveable { mutableIntStateOf(0) }
-    Page("Thửa đất", back, action = { TextButton(onClick = add) { Icon(Icons.Outlined.Add, null, Modifier.size(18.dp)); Text("Thêm") } }) {
-        Tabs(
-            listOf(
-                "Tất cả (${lands.size})",
-                "Đang trồng",
-                "Để trống",
-                "Đã ẩn (${archivedLands.size})"
-            ),
-            selected
-        ) { selected = it }
-        Spacer(Modifier.height(20.dp))
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var showSummaryDialog by rememberSaveable { mutableStateOf(false) }
+
+    val plantingsByPlot = remember(plantings) { plantings.groupBy { it.plotId } }
+    val historyByPlot = remember(plantingHistory) { plantingHistory.groupBy { it.plotId } }
+
+    fun isGrowing(land: Land): Boolean =
+        plantingsByPlot[land.id].orEmpty().isNotEmpty() || (plantings.isEmpty() && land.crop.isNotBlank())
+
+    fun isHarvested(land: Land): Boolean =
+        !isGrowing(land) && (historyByPlot[land.id].orEmpty().any { it.status == "COMPLETED" } || (plantings.isEmpty() && land.crop.isBlank()))
+
+    val growingCount = lands.count { isGrowing(it) }
+    val harvestedCount = lands.count { isHarvested(it) }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp)
+    ) {
+        // Header: "Quản lý thửa đất" + Add + Map/Summary icon
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("Quản lý thửa đất", style = MaterialTheme.typography.headlineSmall, color = Ink)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = add,
+                    modifier = Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(Pale)
+                ) {
+                    Icon(Icons.Outlined.Add, "Thêm thửa đất", tint = Forest, modifier = Modifier.size(20.dp))
+                }
+                IconButton(
+                    onClick = { showSummaryDialog = true },
+                    modifier = Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(Color.White)
+                ) {
+                    Icon(Icons.Outlined.Map, "Tổng quan nông trại", tint = Forest, modifier = Modifier.size(20.dp))
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // Search bar
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text("Tìm thửa đất, loại cây trồng...", color = Muted, fontSize = 13.sp) },
+            leadingIcon = { Icon(Icons.Outlined.Search, "Tìm kiếm", tint = Muted, modifier = Modifier.size(20.dp)) },
+            trailingIcon = {
+                if (searchQuery.isNotBlank()) {
+                    IconButton(onClick = { searchQuery = "" }) {
+                        Icon(Icons.Outlined.Close, "Xóa tìm kiếm", tint = Muted, modifier = Modifier.size(18.dp))
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                unfocusedBorderColor = Line,
+                focusedBorderColor = Forest,
+                unfocusedContainerColor = Color.White,
+                focusedContainerColor = Color.White
+            )
+        )
+
+        Spacer(Modifier.height(14.dp))
+
+        // Filter Pills with live counts
+        val filterLabels = listOf(
+            "Tất cả (${lands.size})",
+            "Đang trồng ($growingCount)",
+            "Đã thu hoạch ($harvestedCount)",
+            "Đã ẩn (${archivedLands.size})"
+        )
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            filterLabels.forEachIndexed { idx, label ->
+                val isSelected = selected == idx
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(if (isSelected) Forest else Color.White)
+                        .clickable { selected = idx }
+                        .padding(horizontal = 14.dp, vertical = 9.dp)
+                ) {
+                    Text(
+                        label,
+                        fontSize = 12.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (isSelected) Color.White else Ink
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        val cleanQuery = searchQuery.trim().lowercase()
         if (selected == 3) {
-            if (archivedLands.isEmpty()) {
-                Text("Chưa có thửa đất nào được lưu trữ.", color = Muted, modifier = Modifier.padding(vertical = 32.dp))
+            val filteredArchived = archivedLands.filter {
+                cleanQuery.isBlank() || it.name.lowercase().contains(cleanQuery) || it.location.lowercase().contains(cleanQuery)
+            }
+            if (filteredArchived.isEmpty()) {
+                FarmCard {
+                    Text("Chưa có thửa đất nào được lưu trữ.", color = Muted)
+                }
             } else {
-                archivedLands.forEach { land ->
+                filteredArchived.forEach { land ->
                     FarmCard {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             LandImage(land, Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)))
@@ -441,10 +881,92 @@ fun LandListScreen(
                 }
             }
         } else {
-            val filtered = lands.filter { selected == 0 || (selected == 1 && it.crop.isNotBlank()) || (selected == 2 && it.crop.isBlank()) }
-            filtered.forEach { land -> LandRow(land) { detail(land.id) }; Spacer(Modifier.height(13.dp)) }
-            if (filtered.isEmpty()) EmptyContent(add)
+            val filtered = lands.filter { land ->
+                val matchesTab = when (selected) {
+                    1 -> isGrowing(land)
+                    2 -> isHarvested(land)
+                    else -> true
+                }
+                val plotCrops = plantingsByPlot[land.id].orEmpty().joinToString(" ") { it.cropName }
+                val matchesSearch = cleanQuery.isBlank() ||
+                    land.name.lowercase().contains(cleanQuery) ||
+                    land.crop.lowercase().contains(cleanQuery) ||
+                    land.location.lowercase().contains(cleanQuery) ||
+                    plotCrops.lowercase().contains(cleanQuery)
+                matchesTab && matchesSearch
+            }
+            filtered.forEach { land ->
+                val activeOrPlanned = plantingsByPlot[land.id].orEmpty().let { list ->
+                    list.firstOrNull { it.status == "ACTIVE" } ?: list.firstOrNull()
+                }
+                val hasHistory = historyByPlot[land.id].orEmpty().any { it.status == "COMPLETED" }
+                LandRow(
+                    land = land,
+                    primaryPlanting = activeOrPlanned,
+                    hasCompletedHistory = hasHistory
+                ) { detail(land.id) }
+                Spacer(Modifier.height(12.dp))
+            }
+            if (filtered.isEmpty()) {
+                if (lands.isEmpty()) EmptyContent(add)
+                else FarmCard {
+                    Text("Không tìm thấy thửa đất phù hợp.", fontWeight = FontWeight.Medium)
+                    Text("Thử đổi từ khóa tìm kiếm hoặc chọn bộ lọc khác.", fontSize = 12.sp, color = Muted)
+                }
+            }
         }
+
+        Spacer(Modifier.height(6.dp))
+
+        // Bottom CTA Card: "Tạo vụ mùa mới"
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(Pale)
+                .clickable { if (lands.isEmpty()) add() else addPlanting() }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(Forest),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Outlined.Add, "Tạo vụ mùa mới", tint = Color.White, modifier = Modifier.size(22.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text("Tạo vụ mùa mới", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Ink)
+                Text("Chọn thửa đất và bắt đầu trồng trọt", fontSize = 11.sp, color = Forest)
+            }
+            LeafMark(Modifier.size(34.dp))
+        }
+        Spacer(Modifier.height(16.dp))
+    }
+
+    if (showSummaryDialog) {
+        val totalArea = lands.sumOf { it.area }
+        AlertDialog(
+            onDismissRequest = { showSummaryDialog = false },
+            title = { Text("Tổng quan diện tích") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("• Tổng số thửa đất: ${lands.size} thửa")
+                    Text("• Tổng diện tích: ${number(totalArea)} m²")
+                    Text("• Đang trồng: $growingCount thửa")
+                    Text("• Đã thu hoạch / Để trống: ${lands.size - growingCount} thửa")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSummaryDialog = false; openCrops() }) { Text("Quản lý cây trồng") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSummaryDialog = false }) { Text("Đóng") }
+            }
+        )
     }
 }
 

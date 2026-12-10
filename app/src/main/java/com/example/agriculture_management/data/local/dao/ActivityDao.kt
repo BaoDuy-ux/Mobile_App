@@ -17,7 +17,8 @@ data class ActivityRecordRow(
     val type: String,
     val title: String,
     val performedAt: Long,
-    val note: String
+    val note: String,
+    val photoUri: String? = null
 )
 
 @Dao
@@ -33,7 +34,8 @@ interface ActivityDao {
                a.type AS type,
                a.title AS title,
                a.performedAt AS performedAt,
-               a.note AS note
+               a.note AS note,
+               a.photoUri AS photoUri
         FROM activities a
         INNER JOIN plantings p ON p.id = a.plantingId
         INNER JOIN plots pl ON pl.id = p.plotId

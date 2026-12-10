@@ -17,5 +17,6 @@ data class HarvestEntity(
     val quantityGrams: Long,
     val harvestedAt: Long,
     val note: String = "",
+    val photoUri: String? = null,
     val createdAt: Long
 )

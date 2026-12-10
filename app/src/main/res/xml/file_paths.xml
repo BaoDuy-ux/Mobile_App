@@ -6,6 +6,9 @@
     <files-path
         name="plot_images"
         path="plot_images/" />
+    <files-path
+        name="activity_images"
+        path="activity_images/" />
     <cache-path
         name="camera_captures"
         path="camera_captures/" />
