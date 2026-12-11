@@ -100,14 +100,28 @@ class FarmOperationsViewModel(
         type: String,
         title: String,
         note: String,
+        performedAt: Long? = null,
+        photoUri: String? = null,
         onSuccess: () -> Unit = {}
     ) = executeMutation(onSuccess) {
-        repository.recordCareActivity(
-            plantingId = plantingId,
-            type = type,
-            title = title,
-            note = note
-        )
+        if (performedAt != null) {
+            repository.recordCareActivity(
+                plantingId = plantingId,
+                type = type,
+                title = title,
+                note = note,
+                performedAt = performedAt,
+                photoUri = photoUri
+            )
+        } else {
+            repository.recordCareActivity(
+                plantingId = plantingId,
+                type = type,
+                title = title,
+                note = note,
+                photoUri = photoUri
+            )
+        }
     }
 
     fun recordHarvest(
@@ -115,15 +129,30 @@ class FarmOperationsViewModel(
         cropId: String,
         quantityKg: Int,
         note: String,
+        harvestedAt: Long? = null,
+        photoUri: String? = null,
         onSuccess: () -> Unit = {}
     ) = executeMutation(onSuccess) {
-        repository.recordHarvest(
-            farmId = farmId,
-            plantingId = plantingId,
-            cropId = cropId,
-            quantityKg = quantityKg,
-            note = note
-        )
+        if (harvestedAt != null) {
+            repository.recordHarvest(
+                farmId = farmId,
+                plantingId = plantingId,
+                cropId = cropId,
+                quantityKg = quantityKg,
+                note = note,
+                harvestedAt = harvestedAt,
+                photoUri = photoUri
+            )
+        } else {
+            repository.recordHarvest(
+                farmId = farmId,
+                plantingId = plantingId,
+                cropId = cropId,
+                quantityKg = quantityKg,
+                note = note,
+                photoUri = photoUri
+            )
+        }
     }
 
     fun recordSale(
@@ -131,15 +160,27 @@ class FarmOperationsViewModel(
         quantityKg: Int,
         totalAmountVnd: Long,
         customerName: String = "Khách lẻ",
+        soldAt: Long? = null,
         onSuccess: () -> Unit = {}
     ) = executeMutation(onSuccess) {
-        repository.recordSaleFifo(
-            farmId = farmId,
-            cropName = cropName,
-            quantityKg = quantityKg,
-            totalAmountVnd = totalAmountVnd,
-            customerName = customerName
-        )
+        if (soldAt != null) {
+            repository.recordSaleFifo(
+                farmId = farmId,
+                cropName = cropName,
+                quantityKg = quantityKg,
+                totalAmountVnd = totalAmountVnd,
+                customerName = customerName,
+                soldAt = soldAt
+            )
+        } else {
+            repository.recordSaleFifo(
+                farmId = farmId,
+                cropName = cropName,
+                quantityKg = quantityKg,
+                totalAmountVnd = totalAmountVnd,
+                customerName = customerName
+            )
+        }
     }
 
     fun recordExpense(
@@ -147,15 +188,27 @@ class FarmOperationsViewModel(
         category: String,
         description: String,
         amountVnd: Long,
+        paidAt: Long? = null,
         onSuccess: () -> Unit = {}
     ) = executeMutation(onSuccess) {
-        repository.recordExpense(
-            farmId = farmId,
-            plantingId = plantingId,
-            category = category,
-            description = description,
-            amountVnd = amountVnd
-        )
+        if (paidAt != null) {
+            repository.recordExpense(
+                farmId = farmId,
+                plantingId = plantingId,
+                category = category,
+                description = description,
+                amountVnd = amountVnd,
+                paidAt = paidAt
+            )
+        } else {
+            repository.recordExpense(
+                farmId = farmId,
+                plantingId = plantingId,
+                category = category,
+                description = description,
+                amountVnd = amountVnd
+            )
+        }
     }
 
     fun voidSale(saleId: String, onSuccess: () -> Unit = {}) = executeMutation(onSuccess) {

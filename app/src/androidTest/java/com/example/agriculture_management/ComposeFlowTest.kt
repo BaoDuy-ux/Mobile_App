@@ -54,7 +54,7 @@ class ComposeFlowTest {
         var saved=false
         compose.setContent { FarmTheme { RecordScreen(1,state,{},saved={saved=true}) } }
         compose.onNodeWithText("Nhập số lượng").performTextInput("100")
-        compose.onNodeWithText("Lưu hoạt động").performScrollTo().performClick()
+        compose.onNodeWithText("Lưu nhật ký").performScrollTo().performClick()
         compose.onNodeWithText("Kho chỉ còn 35 kg Rau cải.").assertExists()
         compose.runOnIdle { assertFalse(saved);assertEquals(35,state.products.first().quantity) }
     }

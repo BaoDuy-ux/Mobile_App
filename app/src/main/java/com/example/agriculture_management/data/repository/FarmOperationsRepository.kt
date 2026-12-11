@@ -102,7 +102,8 @@ class FarmOperationsRepository(
         type: String,
         title: String,
         note: String,
-        performedAt: Long = clock.nowEpochMs()
+        performedAt: Long = clock.nowEpochMs(),
+        photoUri: String? = null
     ): Outcome<ActivityEntity> {
         if (title.isBlank()) {
             return Outcome.Rejected(listOf("Tiêu đề công việc không được để trống"))
@@ -115,6 +116,7 @@ class FarmOperationsRepository(
             title = title.trim(),
             performedAt = performedAt,
             note = note.trim(),
+            photoUri = photoUri?.trim()?.ifBlank { null },
             createdAt = now
         )
         activityDao.insert(entity)
@@ -165,20 +167,24 @@ class FarmOperationsRepository(
         plantingId: String,
         cropId: String,
         quantityKg: Int,
-        note: String = ""
+        note: String = "",
+        harvestedAt: Long = clock.nowEpochMs(),
+        photoUri: String? = null
     ): Outcome<HarvestEntity> {
         if (quantityKg <= 0) {
             return Outcome.Rejected(listOf("Sản lượng thu hoạch phải lớn hơn 0 kg"))
         }
         val now = clock.nowEpochMs()
+        val cleanPhoto = photoUri?.trim()?.ifBlank { null }
         val quantityGrams = quantityKg.toLong() * 1000L
-        val dateCode = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(now))
+        val dateCode = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(harvestedAt))
         val harvest = HarvestEntity(
             id = EntityId.new("harv").value,
             plantingId = plantingId,
             quantityGrams = quantityGrams,
-            harvestedAt = now,
+            harvestedAt = harvestedAt,
             note = note.trim(),
+            photoUri = cleanPhoto,
             createdAt = now
         )
         val lot = StockLotEntity(
@@ -187,7 +193,7 @@ class FarmOperationsRepository(
             cropId = cropId,
             harvestId = harvest.id,
             lotCode = "LOT-$dateCode-${harvest.id.takeLast(4).uppercase()}",
-            receivedAt = now,
+            receivedAt = harvestedAt,
             expiresOn = null,
             createdAt = now
         )
@@ -197,7 +203,7 @@ class FarmOperationsRepository(
             saleItemId = null,
             type = "HARVEST_IN",
             quantityDeltaGrams = quantityGrams,
-            occurredAt = now,
+            occurredAt = harvestedAt,
             reason = note.ifBlank { "Nhập kho từ thu hoạch" }
         )
         val activity = ActivityEntity(
@@ -205,8 +211,9 @@ class FarmOperationsRepository(
             plantingId = plantingId,
             type = "HARVEST",
             title = "Thu hoạch ${quantityKg}kg",
-            performedAt = now,
+            performedAt = harvestedAt,
             note = note.trim(),
+            photoUri = cleanPhoto,
             createdAt = now
         )
 
@@ -224,7 +231,8 @@ class FarmOperationsRepository(
         cropName: String,
         quantityKg: Int,
         totalAmountVnd: Long,
-        customerName: String = "Khách lẻ"
+        customerName: String = "Khách lẻ",
+        soldAt: Long = clock.nowEpochMs()
     ): Outcome<SaleEntity> {
         if (quantityKg <= 0) {
             return Outcome.Rejected(listOf("Số lượng xuất bán phải lớn hơn 0 kg"))
@@ -249,7 +257,7 @@ class FarmOperationsRepository(
                 id = EntityId.new("sale").value,
                 farmId = farmId,
                 customerName = customerName.trim().ifBlank { "Khách lẻ" },
-                soldAt = now,
+                soldAt = soldAt,
                 status = FarmRecordStatus.POSTED,
                 totalVnd = totalAmountVnd,
                 voidedAt = null,
@@ -372,7 +380,8 @@ class FarmOperationsRepository(
         plantingId: String? = null,
         category: String,
         description: String,
-        amountVnd: Long
+        amountVnd: Long,
+        paidAt: Long = clock.nowEpochMs()
     ): Outcome<ExpenseEntity> {
         if (description.isBlank()) {
             return Outcome.Rejected(listOf("Nội dung chi phí không được để trống"))
@@ -388,7 +397,7 @@ class FarmOperationsRepository(
             category = category.ifBlank { "Vật tư" },
             description = description.trim(),
             amountVnd = amountVnd,
-            paidAt = now,
+            paidAt = paidAt,
             status = FarmRecordStatus.POSTED,
             createdAt = now
         )

@@ -2,15 +2,24 @@ package com.example.agriculture_management.ui
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.agriculture_management.data.repository.FarmOperationsRepository
@@ -131,7 +140,7 @@ fun GreenFarmApp(store: FarmState? = null) {
 
     val screen = Screen.valueOf(route)
     val land = roomLands.find { it.id == selectedLand }
-    val mainTabs = listOf(Screen.Home, Screen.Lands, Screen.Logs, Screen.Report)
+    val mainTabs = listOf(Screen.Home, Screen.Lands, Screen.Report, Screen.Profile)
     BackHandler(history.isNotEmpty()) { back() }
 
     FarmTheme {
@@ -140,21 +149,82 @@ fun GreenFarmApp(store: FarmState? = null) {
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
                 if (screen in mainTabs) {
-                    NavigationBar(containerColor = androidx.compose.ui.graphics.Color.White, tonalElevation = 0.dp) {
-                        val titles = listOf("Trang chủ", "Thửa đất", "Nhật ký", "Báo cáo")
-                        val icons = listOf(Icons.Outlined.Home, Icons.Outlined.Landscape, Icons.Outlined.EditNote, Icons.Outlined.BarChart)
-                        mainTabs.forEachIndexed { index, target ->
-                            NavigationBarItem(
-                                selected = screen == target,
-                                onClick = { history = emptyList(); route = target.name },
-                                icon = { Icon(icons[index], titles[index]) },
-                                label = { Text(titles[index]) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    indicatorColor = Pale,
-                                    selectedIconColor = Forest,
-                                    selectedTextColor = Forest
-                                )
-                            )
+                    Surface(
+                        color = Color.White,
+                        shadowElevation = 10.dp
+                    ) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .height(68.dp)
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceAround
+                        ) {
+                            @Composable
+                            fun NavTabItem(target: Screen, label: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
+                                val selected = screen == target
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            history = emptyList()
+                                            route = target.name
+                                        }
+                                        .padding(vertical = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        icon,
+                                        contentDescription = label,
+                                        tint = if (selected) Forest else Muted,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        label,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) Forest else Muted,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+
+                            NavTabItem(Screen.Home, "Trang chủ", Icons.Outlined.Home)
+                            NavTabItem(Screen.Lands, "Thửa đất", Icons.Outlined.Landscape)
+
+                            // Elevated center circular green "+" action button
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(50.dp)
+                                        .shadow(6.dp, CircleShape)
+                                        .clip(CircleShape)
+                                        .background(Forest)
+                                        .clickable {
+                                            recordKind = 0
+                                            go(Screen.Record)
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Add,
+                                        contentDescription = "Thêm nhật ký",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                            }
+
+                            NavTabItem(Screen.Report, "Báo cáo", Icons.Outlined.BarChart)
+                            NavTabItem(Screen.Profile, "Cá nhân", Icons.Outlined.PersonOutline)
                         }
                     }
                 }
@@ -187,11 +257,19 @@ fun GreenFarmApp(store: FarmState? = null) {
                             go = ::go,
                             detail = { selectedLand = it; go(Screen.LandDetail) },
                             lands = roomLands,
-                            displayName = authState.user?.displayName ?: "Nhà nông",
+                            displayName = authState.user?.displayName ?: "Anh Nông Dân",
                             farmName = authState.farm?.name.orEmpty(),
                             cropsCount = plotState.crops.size,
                             report = opsState.report,
-                            recentLogs = roomLogs
+                            recentLogs = roomLogs,
+                            plantings = plotState.plantings,
+                            cropPhotos = plotState.crops.associate { it.id to it.photoUri },
+                            inventoryTotalKg = opsState.inventory.sumOf { it.totalKg },
+                            pendingReminders = opsState.reminders.count { it.status == FarmRecordStatus.PENDING },
+                            onQuickRecord = { kindIndex ->
+                                recordKind = kindIndex
+                                go(Screen.Record)
+                            }
                         )
                         Screen.Lands -> LandListScreen(
                             state = state,
@@ -204,7 +282,11 @@ fun GreenFarmApp(store: FarmState? = null) {
                                 plotViewModel.restorePlot(plotId) {
                                     message("Đã khôi phục thửa đất")
                                 }
-                            }
+                            },
+                            plantings = plotState.plantings,
+                            plantingHistory = plotState.plantingHistory,
+                            addPlanting = { go(Screen.AddPlanting) },
+                            openCrops = { go(Screen.Crops) }
                         )
                         Screen.LandDetail -> if (land != null) {
                             val plotPlantings = plotState.plantings.filter { it.plotId == land.id }
@@ -360,6 +442,7 @@ fun GreenFarmApp(store: FarmState? = null) {
                             onChangePassword = { oldPass, newPass, onDone ->
                                 authViewModel.changePassword(oldPass, newPass, onDone)
                             },
+                            onNavigate = ::go,
                             logout = {
                                 authViewModel.logout()
                                 history = emptyList()

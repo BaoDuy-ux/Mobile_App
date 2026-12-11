@@ -18,7 +18,8 @@ data class HarvestRecordRow(
     val cropName: String,
     val quantityGrams: Long,
     val harvestedAt: Long,
-    val note: String
+    val note: String,
+    val photoUri: String? = null
 )
 
 data class CropInventoryBalanceRow(
@@ -107,7 +108,8 @@ interface HarvestAndInventoryDao {
                c.name AS cropName,
                h.quantityGrams AS quantityGrams,
                h.harvestedAt AS harvestedAt,
-               h.note AS note
+               h.note AS note,
+               h.photoUri AS photoUri
         FROM harvests h
         INNER JOIN plantings p ON p.id = h.plantingId
         INNER JOIN plots pl ON pl.id = p.plotId
