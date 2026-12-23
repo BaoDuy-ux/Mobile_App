@@ -149,84 +149,17 @@ fun GreenFarmApp(store: FarmState? = null) {
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
                 if (screen in mainTabs) {
-                    Surface(
-                        color = Color.White,
-                        shadowElevation = 10.dp
-                    ) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .navigationBarsPadding()
-                                .height(68.dp)
-                                .padding(horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceAround
-                        ) {
-                            @Composable
-                            fun NavTabItem(target: Screen, label: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
-                                val selected = screen == target
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            history = emptyList()
-                                            route = target.name
-                                        }
-                                        .padding(vertical = 6.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center
-                                ) {
-                                    Icon(
-                                        icon,
-                                        contentDescription = label,
-                                        tint = if (selected) Forest else Muted,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                    Spacer(Modifier.height(3.dp))
-                                    Text(
-                                        label,
-                                        fontSize = 11.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (selected) Forest else Muted,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-
-                            NavTabItem(Screen.Home, "Trang chủ", Icons.Outlined.Home)
-                            NavTabItem(Screen.Lands, "Thửa đất", Icons.Outlined.Landscape)
-
-                            // Elevated center circular green "+" action button
-                            Box(
-                                modifier = Modifier.weight(1f),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(50.dp)
-                                        .shadow(6.dp, CircleShape)
-                                        .clip(CircleShape)
-                                        .background(Forest)
-                                        .clickable {
-                                            recordKind = 0
-                                            go(Screen.Record)
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        Icons.Outlined.Add,
-                                        contentDescription = "Thêm nhật ký",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(28.dp)
-                                    )
-                                }
-                            }
-
-                            NavTabItem(Screen.Report, "Báo cáo", Icons.Outlined.BarChart)
-                            NavTabItem(Screen.Profile, "Cá nhân", Icons.Outlined.PersonOutline)
+                    FarmBottomNavBar(
+                        currentScreen = screen,
+                        onNavigate = { target ->
+                            history = emptyList()
+                            route = target.name
+                        },
+                        onQuickAdd = {
+                            recordKind = 0
+                            go(Screen.Record)
                         }
-                    }
+                    )
                 }
             }
         ) { padding ->
@@ -482,3 +415,82 @@ private fun LandPlot.toLand(plantings: List<PlantingSummary>): Land = Land(
         ((rows.sumOf { it.areaM2x100 } + 99) / 100).toInt()
     }
 )
+
+@Composable
+fun FarmBottomNavBar(
+    currentScreen: Screen,
+    onNavigate: (Screen) -> Unit,
+    onQuickAdd: () -> Unit
+) {
+    Surface(
+        color = Color.White,
+        shadowElevation = 10.dp
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .height(68.dp)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceAround
+        ) {
+            @Composable
+            fun NavTabItem(target: Screen, label: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
+                val selected = currentScreen == target
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                        .clickable { onNavigate(target) }
+                        .padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        icon,
+                        contentDescription = label,
+                        tint = if (selected) Forest else Muted,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        label,
+                        fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) Forest else Muted,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            NavTabItem(Screen.Home, "Trang chủ", Icons.Outlined.Home)
+            NavTabItem(Screen.Lands, "Thửa đất", Icons.Outlined.Landscape)
+
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(50.dp)
+                        .shadow(6.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(Forest)
+                        .clickable(onClick = onQuickAdd),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Outlined.Add,
+                        contentDescription = "Thêm nhật ký",
+                        tint = Color.White,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            }
+
+            NavTabItem(Screen.Report, "Báo cáo", Icons.Outlined.BarChart)
+            NavTabItem(Screen.Profile, "Cá nhân", Icons.Outlined.PersonOutline)
+        }
+    }
+}
