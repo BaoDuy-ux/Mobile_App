@@ -27,7 +27,8 @@ data class FarmLog(
     val activityType: String = "",
     val activityNote: String = "",
     val activityPerformedAt: Long = 0L,
-    val canEditCare: Boolean = false
+    val canEditCare: Boolean = false,
+    val photoUri: String? = null
 )
 data class Product(val name: String, val quantity: Int)
 data class Reminder(val title: String, val land: String, val date: String, val done: Boolean = false)
@@ -102,6 +103,19 @@ class FarmState(
         lands.clear();lands.addAll(loadedLands);logs.clear();logs.addAll(loadedLogs)
         products.clear();products.addAll(loadedProducts);reminders.clear();reminders.addAll(loadedReminders)
     }
+    fun savePreferences() {
+        preferences.edit()
+            .putString("name", name)
+            .putBoolean("notifications", notifications)
+            .putString("backup_date", backupDate)
+            .apply()
+    }
+
+    fun recordBackupDate(date: String = today()) {
+        backupDate = date
+        preferences.edit().putString("backup_date", backupDate).apply()
+    }
+
     fun save() { preferences.edit().putString("data",snapshot()).putString("name",name).putBoolean("notifications",notifications).apply() }
     fun backup() { backupDate = today(); preferences.edit().putString("backup",snapshot()).putString("backup_date",backupDate).apply() }
     fun restore(): Boolean {

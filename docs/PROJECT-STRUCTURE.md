@@ -13,18 +13,17 @@ core/
   PasswordHasher.kt             # Băm và kiểm tra mật khẩu SHA-256 + salt ngẫu nhiên
 data/
   local/
-    FarmFullDataLayer.kt        # DAO & Repository vận hành (hoạt động, thu hoạch, kho, tài chính, nhắc việc, báo cáo, backup JSON 13 bảng)
     database/
-      FarmDatabase.kt           # Khai báo database Room (version 4, 13 bảng, MIGRATION_2_3, MIGRATION_3_4, export schema tới app/schemas)
+      FarmDatabase.kt           # Khai báo database Room (version 5, 13 bảng, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, export schema tới app/schemas)
       FarmDatabaseProvider.kt   # Tạo và dùng chung database SQLite
     entity/
-      LandPlotEntity.kt         # Bảng thửa đất: plots
+      LandPlotEntity.kt         # Bảng thửa đất: plots (có photoUri)
       FarmEntity.kt             # Bảng nông trại: farms
       UserEntity.kt             # Bảng người dùng: app_users (có phone, passwordHash)
       CropEntity.kt             # Bảng cây trồng: crops (có variety, growthDays, note, photoUri)
       PlantingEntity.kt         # Bảng vụ trồng: plantings
-      ActivityEntity.kt         # Bảng hoạt động: activities
-      HarvestEntity.kt          # Bảng thu hoạch: harvests
+      ActivityEntity.kt         # Bảng hoạt động: activities (có photoUri)
+      HarvestEntity.kt          # Bảng thu hoạch: harvests (có photoUri)
       StockLotEntity.kt         # Bảng lô hàng: stock_lots
       StockMovementEntity.kt    # Bảng biến động kho: stock_movements
       SaleEntity.kt             # Bảng bán hàng: sales
@@ -32,15 +31,23 @@ data/
       ExpenseEntity.kt          # Bảng chi phí: expenses
       ReminderEntity.kt         # Bảng nhắc việc: reminders
     dao/
-      LandPlotDao.kt            # Các truy vấn thửa đất
+      LandPlotDao.kt            # Các truy vấn thửa đất (hoạt động & đã lưu trữ)
       FarmDao.kt                # Các truy vấn nông trại bằng Room
       UserDao.kt                # Các truy vấn người dùng & xác thực
-      CropDao.kt                # Quản lý danh mục cây theo nông trại
-      PlantingDao.kt            # Lưu vụ, quan sát vụ và tính diện tích đã dùng
+      CropDao.kt                # Quản lý danh mục cây theo nông trại (hoạt động & đã ẩn)
+      PlantingDao.kt            # Lưu vụ, quan sát vụ hiện tại/lịch sử và tính diện tích đã dùng
+      ActivityDao.kt            # Truy vấn, sửa/xóa nhật ký chăm sóc
+      HarvestAndInventoryDao.kt # Thu hoạch, tồn kho theo cây, lô hàng & xuất FIFO
+      FinanceDao.kt             # Phiếu bán hàng, chi tiết bán, chi phí & hủy phiếu (VOID)
+      ReminderDao.kt            # Nhắc việc theo nông trại, truy vấn đến hạn cho WorkManager
+      ReportDao.kt              # Tổng hợp báo cáo doanh thu, chi phí, sản lượng theo cây/tháng
   repository/
-    AuthRepository.kt           # Đăng ký, đăng nhập, đổi/đặt lại mật khẩu và phiên người dùng
-    LandPlotRepository.kt       # Kiểm tra và lưu/đọc thửa đất
-    PlantingRepository.kt       # Quản lý cây trồng và lưu vụ trong transaction
+    AuthRepository.kt           # Đăng ký, đăng nhập, đổi/đặt lại mật khẩu, sửa nông trại và phiên người dùng
+    LandPlotRepository.kt       # Kiểm tra, lưu/đọc, lưu trữ & khôi phục thửa đất
+    PlantingRepository.kt       # Quản lý cây trồng và vòng đời vụ trồng (PLANNED/ACTIVE/COMPLETED/CANCELLED) trong transaction
+    FarmRecordStatus.kt         # Chuẩn hóa hằng số trạng thái ERD (POSTED/VOID/PENDING/DONE/CANCELLED)
+    FarmBackupManager.kt        # Xuất/nhập sao lưu JSON 13 bảng (v5) kèm SHA-256 checksum & kiểm tra schemaVersion trong 1 transaction
+    FarmOperationsRepository.kt # Điều phối chăm sóc (có ảnh & chọn ngày), thu hoạch (có ảnh), FIFO bán hàng, hủy phiếu, điều chỉnh kho, nhắc việc & báo cáo
 domain/
   model/
     LandPlot.kt                 # Đối tượng thửa đất dùng trong nghiệp vụ
@@ -56,11 +63,19 @@ platform/
   clock/
     AppClock.kt                 # Nguồn thời gian UTC epoch millis (SystemAppClock)
   file/
-    CropImageStore.kt           # Sao chép và nén ảnh cây trồng vào bộ nhớ nội bộ ứng dụng
+    CropImageStore.kt           # Sao chép và nén ảnh cây trồng (crop_images/), thửa đất (plot_images/) và nhật ký/thu hoạch (activity_images/) vào filesDir
   reminder/
     ReminderNotificationWorker.kt # Worker kiểm tra nhắc việc định kỳ và gửi thông báo
 ui/
+  FarmAnalytics.kt              # Hàm tính tiến độ vụ trồng, tăng trưởng theo kỳ, biểu đồ và định dạng ngày/lời chào tiếng Việt
   CropScreens.kt                # Màn hình và hộp thoại quản lý loại cây trồng độc lập với thửa đất
+  FarmScreens.kt                # Trang chủ redesign, danh sách & chi tiết thửa đất, tìm kiếm & LocalPhotoPicker
+  ActivityScreens.kt            # Ghi nhận (chọn ngày + ảnh), Nhật ký, Báo cáo đa kỳ, Kho theo lô FIFO, Nhắc việc
+  SettingsScreens.kt            # Cài đặt, Sao lưu JSON, Hồ sơ cá nhân/nông trại, Xuất CSV/PDF
+  WelcomeScreens.kt             # Splash, Onboarding, Đăng nhập/Đăng ký/Quên mật khẩu
+  AddPlantingScreen.kt          # Thêm vụ trồng (ACTIVE / PLANNED)
+  GreenFarmApp.kt               # Điều phối 20 màn hình và thanh điều hướng đáy 5 vị trí (FarmBottomNavBar)
+  ScreenGallery.kt              # Xem trước (Preview) toàn bộ 20 màn hình trong Android Studio
 ```
 
 `local` là dữ liệu trên thiết bị. `entity` mô tả bảng. `dao` chứa thao tác với bảng. `repository` xử lý dữ liệu và kiểm tra đầu vào. Các tệp khung mẫu (`feature/*Template.kt`, `data/local/demo/*`, `recovery/*`, `CompositionRoot`, ...) đã được dọn dẹp để tránh nhầm lẫn với mã sản phẩm thật.
@@ -87,14 +102,14 @@ AddPlantingScreen → LandPlotViewModel → PlantingRepository → PlantingDao �
 - Chọn đúng ID thửa đất mới; không còn sửa `FarmState.lands` khi tạo vụ trồng.
 - Diện tích nhập hỗ trợ 2 số thập phân, lưu bằng 1/100 m². Ngày lưu ISO `yyyy-MM-dd`.
 - Repository kiểm tra cây/thửa đất tồn tại và cùng nông trại; ngày thu hoạch không trước ngày trồng; tổng diện tích chưa kết thúc không vượt diện tích đất.
-- Vụ mới có trạng thái ACTIVE. Các vụ ACTIVE/PLANNED chưa kết thúc đều giữ diện tích; chưa có thao tác kết thúc vụ trong giao diện.
+- Vụ mới hỗ trợ trạng thái `ACTIVE` hoặc đặt lịch dự kiến `PLANNED`, có đầy đủ thao tác kích hoạt (`PLANNED → ACTIVE`), hoàn thành (`COMPLETED`) và hủy vụ (`CANCELLED` khi chưa có thu hoạch) trên giao diện chi tiết thửa đất.
 - Kiểm tra diện tích và insert chạy cùng transaction; sửa diện tích đất cũng kiểm tra phần đã dành cho vụ trồng.
 - Flow cập nhật danh sách và chi tiết thửa đất; chi tiết hiển thị riêng ngày và diện tích của từng vụ.
 - ViewModel được lấy bằng `viewModel()` và Factory, có chặn lưu lặp, trạng thái đang lưu và bắt lỗi.
 
-Schema vẫn ở version 2 vì các bảng đã tồn tại; lần này chỉ bổ sung DAO và luồng xử lý. Không xóa dữ liệu cũ. Chưa tự chuyển vụ mẫu từ SharedPreferences sang Room vì ID và mô hình dữ liệu khác nhau. Nhật ký, kho, báo cáo và sao lưu JSON vẫn là các phần riêng; tạo vụ không còn thêm nhật ký mẫu để tránh ghi hai nguồn dữ liệu khác nhau.
+Schema hiện tại ở **version 5** (`MIGRATION_2_3` bổ sung cột xác thực & cây trồng, `MIGRATION_3_4` bổ sung `photoUri` cho `crops`, `MIGRATION_4_5` bổ sung `photoUri` cho `activities` và `harvests`; xuất đầy đủ schema `2.json` → `5.json` tại `app/schemas/`). Toàn bộ nghiệp vụ (Xác thực tài khoản, Thửa đất, Cây trồng, Vụ trồng, Nhật ký kèm ảnh & ngày tùy chỉnh, Thu hoạch kèm ảnh, Kho theo lô FIFO, Bán hàng/Chi phí + Hủy phiếu, Nhắc việc + WorkManager, Báo cáo & phân tích tăng trưởng `FarmAnalytics`, Xuất CSV/PDF và Sao lưu/Khôi phục JSON 13 bảng có SHA-256 checksum) đều đã nối trực tiếp với SQLite Room. `FarmState` chỉ còn giữ vai trò lưu tùy chọn giao diện nhẹ (công tắc thông báo, ngày sao lưu gần nhất) và làm dữ liệu fixture cho `@Preview` (`ScreenGallery`) / `ComposeFlowTest`.
 
-Kiểm thử mới: `app/src/androidTest/.../PlantingRepositoryTest.kt` dùng database test riêng để kiểm tra lưu/mở lại, ngày sai, diện tích không hợp lệ, cùng cây nhiều vụ, lưu đồng thời, tham chiếu khác nông trại, thu nhỏ đất và tạo danh mục lặp.
+Kiểm thử tự động: bộ **JVM Unit Tests** (Robolectric + Room in-memory) trong `app/src/test/` gồm `AuthAndPasswordUnitTest`, `LandPlotAndPlantingValidationTest`, `LandPlotAndPlantingRepositoryTest`, `FarmOperationsRepositoryTest`, `FarmOperationsLogicUnitTest`, `FarmOperationsStatusAndLogKindTest`, `FarmOperationsViewModelTest`, `FarmAnalyticsUnitTest`, `FarmStateUnitTest` kèm báo cáo coverage JaCoCo, và bộ **Android Instrumented Tests** trong `app/src/androidTest/` (`PlantingRepositoryTest`, `PlantingFlowTest`, `FarmOperationsInstrumentedTest`, `AuthAndOperationsIntegrationTest`, `ComposeFlowTest`).
 
 ## Tên cũ và tên mới
 
@@ -113,6 +128,7 @@ Kiểm thử mới: `app/src/androidTest/.../PlantingRepositoryTest.kt` dùng da
 | AgricultureEntities.kt | Tách thành từng file Entity |
 | data/room | data/local/database và data/local/entity |
 | data/dao (các DAO Room) | data/local/dao |
-| feature/farm/PlotViewModel.kt | feature/landplot/LandPlotViewModel.kt |
+| `data/local/FarmFullDataLayer.kt` | Đã tách thành 5 DAO trong `data/local/dao/*` + `FarmRecordStatus`, `FarmBackupManager`, `FarmOperationsRepository` trong `data/repository/*` |
+| `feature/farm/PlotViewModel.kt` | `feature/landplot/LandPlotViewModel.kt` |
 
-Tên bảng, cột, phiên bản schema và tên file SQLite `nong_san_xanh.db` được giữ nguyên. Việc đổi tên này không chuyển các module còn dùng dữ liệu mẫu sang Room. Tài liệu thiết kế cũ có thể còn dùng thuật ngữ `Plot`; thuật ngữ đó tương ứng với `LandPlot` trong mã mới.
+Tên bảng, cột và tên file SQLite `nong_san_xanh.db` tuân thủ đúng thiết kế trong `docs/design/`. Tài liệu thiết kế cũ có thể còn dùng thuật ngữ `Plot`; thuật ngữ đó tương ứng với `LandPlot` trong mã mới.

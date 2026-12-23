@@ -22,11 +22,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.agriculture_management.data.local.entity.UserEntity
 import com.example.agriculture_management.feature.operations.FarmOperationsViewModel
 import com.example.agriculture_management.platform.reminder.ReminderNotificationWorker
+import java.io.File
+
+private const val LOCAL_ROOM_BACKUP_FILE = "latest_room_backup.json"
 
 @Composable
 fun SettingsScreen(
@@ -34,7 +38,8 @@ fun SettingsScreen(
     back: () -> Unit,
     go: (Screen) -> Unit,
     message: (String) -> Unit,
-    operationsViewModel: FarmOperationsViewModel? = null
+    operationsViewModel: FarmOperationsViewModel? = null,
+    onAppearanceChange: ((Boolean) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val versionName = remember(context) {
@@ -45,12 +50,12 @@ fun SettingsScreen(
                 @Suppress("DEPRECATION")
                 context.packageManager.getPackageInfo(context.packageName, 0)
             }
-            info.versionName ?: "1.1.0"
-        }.getOrDefault("1.1.0")
+            info.versionName ?: "1.2.0"
+        }.getOrDefault("1.2.0")
     }
 
-    var info by remember { mutableStateOf("") }
-    var restore by remember { mutableStateOf(false) }
+    var info by rememberSaveable { mutableStateOf("") }
+    var restore by rememberSaveable { mutableStateOf(false) }
 
     Page("Cài đặt", back) {
         FarmCard {
@@ -58,6 +63,14 @@ fun SettingsScreen(
             MenuRow(Icons.Outlined.Straighten, "Đơn vị hiển thị", "kg, m², VNĐ") {
                 info = "Ứng dụng sử dụng kilôgam (kg), mét vuông (m²) và Việt Nam đồng (VNĐ)."
             }; HorizontalDivider(color = Line)
+            if (onAppearanceChange != null) {
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.DarkMode, null, tint = Forest, modifier = Modifier.size(21.dp))
+                    Text("Giao diện tối", Modifier.weight(1f).padding(start = 13.dp), fontSize = 14.sp)
+                    Switch(checked = FarmColors.dark, onCheckedChange = onAppearanceChange)
+                }
+                HorizontalDivider(color = Line)
+            }
             MenuRow(Icons.Outlined.Language, "Ngôn ngữ", "Tiếng Việt") {
                 info = "Ứng dụng hỗ trợ Tiếng Việt."
             }; HorizontalDivider(color = Line)
@@ -68,11 +81,12 @@ fun SettingsScreen(
                     checked = state.notifications,
                     onCheckedChange = { enabled ->
                         state.notifications = enabled
-                        state.save()
+                        state.savePreferences()
                         if (enabled) {
                             ReminderNotificationWorker.schedulePeriodicChecks(context.applicationContext)
                             message("Đã bật thông báo nhắc việc định kỳ")
                         } else {
+                            ReminderNotificationWorker.cancelPeriodicChecks(context.applicationContext)
                             message("Đã tắt thông báo nhắc việc")
                         }
                     }
@@ -100,10 +114,16 @@ fun SettingsScreen(
             text = { Text("Dữ liệu hiện tại trên thiết bị sẽ được khôi phục từ bản sao lưu gần nhất.") },
             confirmButton = {
                 TextButton(onClick = {
-                    val json = operationsViewModel?.uiState?.value?.lastBackupJson
-                    if (json != null) {
+                    val savedBackupFile = File(context.filesDir, LOCAL_ROOM_BACKUP_FILE)
+                    val diskJson = if (savedBackupFile.exists()) {
+                        runCatching { savedBackupFile.readText(Charsets.UTF_8) }.getOrNull()
+                    } else {
+                        null
+                    }
+                    val json = operationsViewModel?.uiState?.value?.lastBackupJson ?: diskJson
+                    if (json != null && operationsViewModel != null) {
                         operationsViewModel.restoreBackupJson(json) {
-                            message("Đã khôi phục dữ liệu từ Room Backup")
+                            message("Đã khôi phục dữ liệu từ bản sao lưu Room")
                         }
                     } else if (state.restore()) {
                         message("Đã khôi phục dữ liệu cục bộ")
@@ -171,10 +191,23 @@ fun BackupScreen(
             Text("Sao lưu toàn bộ thửa đất, cây trồng, vụ trồng, kho, thu chi và tài khoản.", color = Muted, fontSize = 13.sp)
         }
         PrimaryButton("Sao lưu ngay") {
-            state.backup()
-            state.save()
-            operationsViewModel?.exportBackupJson()
-            message("Đã tạo bản sao lưu trên thiết bị")
+            if (operationsViewModel != null) {
+                operationsViewModel.exportBackupJson { json ->
+                    val written = runCatching {
+                        File(context.filesDir, LOCAL_ROOM_BACKUP_FILE).writeText(json, Charsets.UTF_8)
+                    }.isSuccess
+                    if (written) {
+                        state.recordBackupDate()
+                        message("Đã tạo bản sao lưu trên thiết bị")
+                    } else {
+                        message("Không thể lưu bản sao lưu cục bộ")
+                    }
+                }
+            } else {
+                state.backup()
+                state.save()
+                message("Đã tạo bản sao lưu trên thiết bị")
+            }
         }
         Spacer(Modifier.height(10.dp))
         PrimaryButton("Xuất bản sao lưu ra tệp (.json)", pale = true) {
@@ -227,6 +260,7 @@ fun ProfileScreen(
     },
     onUpdateFarm: (name: String, address: String, onDone: () -> Unit) -> Unit = { _, _, done -> done() },
     onChangePassword: (currentPassword: String, newPassword: String, onDone: () -> Unit) -> Unit = { _, _, done -> done() },
+    onNavigate: ((Screen) -> Unit)? = null,
     logout: () -> Unit
 ) {
     val shownName = user?.displayName?.ifBlank { state.name } ?: state.name.ifBlank { "Nhà nông" }
@@ -243,7 +277,7 @@ fun ProfileScreen(
     var editPhone by rememberSaveable(user?.phone) { mutableStateOf(user?.phone.orEmpty()) }
     var editFarmName by rememberSaveable(farmName) { mutableStateOf(farmName) }
     var editFarmAddress by rememberSaveable(farmAddress) { mutableStateOf(farmAddress) }
-    var confirmLogout by remember { mutableStateOf(false) }
+    var confirmLogout by rememberSaveable { mutableStateOf(false) }
 
     Page("Hồ sơ cá nhân", back) {
         Box(Modifier.fillMaxWidth().padding(bottom = 24.dp), contentAlignment = Alignment.Center) {
@@ -293,6 +327,17 @@ fun ProfileScreen(
                 editFarm = true
             }
         }
+        if (onNavigate != null) {
+            Section("Tiện ích & Cài đặt")
+            FarmCard {
+                MenuRow(Icons.Outlined.EditNote, "Nhật ký nông trại") { onNavigate(Screen.Logs) }; HorizontalDivider(color = Line)
+                MenuRow(Icons.Outlined.Eco, "Quản lý loại cây trồng") { onNavigate(Screen.Crops) }; HorizontalDivider(color = Line)
+                MenuRow(Icons.Outlined.Inventory2, "Kho nông sản") { onNavigate(Screen.Inventory) }; HorizontalDivider(color = Line)
+                MenuRow(Icons.Outlined.NotificationsNone, "Nhắc việc") { onNavigate(Screen.Reminders) }; HorizontalDivider(color = Line)
+                MenuRow(Icons.Outlined.Settings, "Cài đặt & Sao lưu") { onNavigate(Screen.Settings) }; HorizontalDivider(color = Line)
+                MenuRow(Icons.Outlined.FileDownload, "Xuất CSV / PDF & Khác") { onNavigate(Screen.More) }
+            }
+        }
         Spacer(Modifier.height(24.dp))
         Button(
             onClick = { confirmLogout = true },
@@ -330,7 +375,7 @@ fun ProfileScreen(
                         cleanEmail.isBlank() || !cleanEmail.contains("@") -> err = "Email không hợp lệ."
                         else -> {
                             state.name = cleanName
-                            state.save()
+                            state.savePreferences()
                             onUpdateProfile(cleanName, cleanEmail, editPhone.trim()) {
                                 editProfile = false
                             }
@@ -380,9 +425,30 @@ fun ProfileScreen(
             title = { Text("Đổi mật khẩu") },
             text = {
                 Column {
-                    Field("Mật khẩu hiện tại", currentPass, { currentPass = it; err = "" }, "Nhập mật khẩu cũ")
-                    Field("Mật khẩu mới (tối thiểu 6 ký tự)", newPass, { newPass = it; err = "" }, "Nhập mật khẩu mới")
-                    Field("Xác nhận mật khẩu mới", confirmPass, { confirmPass = it; err = "" }, "Nhập lại mật khẩu mới")
+                    Field(
+                        "Mật khẩu hiện tại",
+                        currentPass,
+                        { currentPass = it; err = "" },
+                        "Nhập mật khẩu cũ",
+                        keyboardType = KeyboardType.Password,
+                        visualTransformation = PasswordVisualTransformation()
+                    )
+                    Field(
+                        "Mật khẩu mới (tối thiểu 6 ký tự)",
+                        newPass,
+                        { newPass = it; err = "" },
+                        "Nhập mật khẩu mới",
+                        keyboardType = KeyboardType.Password,
+                        visualTransformation = PasswordVisualTransformation()
+                    )
+                    Field(
+                        "Xác nhận mật khẩu mới",
+                        confirmPass,
+                        { confirmPass = it; err = "" },
+                        "Nhập lại mật khẩu mới",
+                        keyboardType = KeyboardType.Password,
+                        visualTransformation = PasswordVisualTransformation()
+                    )
                     if (err.isNotBlank()) Text(err, color = Coral, fontSize = 12.sp)
                 }
             },
@@ -426,8 +492,8 @@ fun MoreScreen(
         if (opsState != null) buildRoomLogs(opsState) else state.logs.toList()
     }
 
-    var info by remember { mutableStateOf("") }
-    var exportDialog by remember { mutableStateOf(false) }
+    var info by rememberSaveable { mutableStateOf("") }
+    var exportDialog by rememberSaveable { mutableStateOf(false) }
 
     val csv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         if (uri != null) {
@@ -471,7 +537,8 @@ fun MoreScreen(
                                         1, 2 -> "VND"
                                         else -> ""
                                     }
-                                    listOf("${log.date} • ${log.title}", "${log.detail} • ${log.amount} $unit", "")
+                                    val valueSuffix = if (log.amount > 0 && unit.isNotEmpty()) " • ${number(log.amount)} $unit" else ""
+                                    listOf("${log.date} • ${log.title}", "${log.detail}$valueSuffix", "")
                                 }
                             rows.chunked(32).forEachIndexed { index, lines ->
                                 val page = document.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(595, 842, index + 1).create())

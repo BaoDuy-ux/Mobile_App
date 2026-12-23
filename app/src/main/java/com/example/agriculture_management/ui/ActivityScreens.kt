@@ -5,54 +5,60 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import com.example.agriculture_management.data.local.FarmRecordStatus
-import com.example.agriculture_management.data.local.ReminderRow
+import com.example.agriculture_management.data.local.dao.ReminderRow
+import com.example.agriculture_management.data.repository.FarmRecordStatus
 import com.example.agriculture_management.domain.model.CropOption
 import com.example.agriculture_management.domain.model.PlantingSummary
 import com.example.agriculture_management.feature.operations.FarmOperationsUiState
 import com.example.agriculture_management.feature.operations.FarmOperationsViewModel
 import com.example.agriculture_management.feature.operations.activityTypeToFarmLogKind
+import com.example.agriculture_management.platform.file.CropImageStore
+import kotlinx.coroutines.launch
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
 
-private val activityColors = listOf(Forest, Coral, Violet, Color(0xFF63A28A), Color(0xFF5C9EA0))
+private val activityColors: List<Color>
+    @Composable get() = listOf(Forest, Coral, Violet, Color(0xFF63A28A), Color(0xFF5C9EA0))
 private val activityIcons = listOf(
     Icons.Outlined.Eco,
     Icons.Outlined.ShoppingCart,
@@ -104,7 +110,8 @@ fun buildRoomLogs(opsState: FarmOperationsUiState): List<FarmLog> {
                 activityType = act.type,
                 activityNote = act.note,
                 activityPerformedAt = act.performedAt,
-                canEditCare = true
+                canEditCare = true,
+                photoUri = act.photoUri
             )
         }
 
@@ -115,7 +122,8 @@ fun buildRoomLogs(opsState: FarmOperationsUiState): List<FarmLog> {
             date = formatEpochDate(harv.harvestedAt),
             kind = 0,
             amount = (harv.quantityGrams / 1000L).toInt(),
-            plotId = harv.plotId
+            plotId = harv.plotId,
+            photoUri = harv.photoUri
         )
     }
 
@@ -156,7 +164,19 @@ fun LogCard(
 ) {
     FarmCard {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            IconTile(activityIcons[log.kind.coerceIn(0, 4)], activityColors[log.kind.coerceIn(0, 4)])
+            if (!log.photoUri.isNullOrBlank()) {
+                Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(Pale)) {
+                    UriPhoto(
+                        uriString = log.photoUri,
+                        contentDescription = log.title,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        IconTile(activityIcons[log.kind.coerceIn(0, 4)], activityColors[log.kind.coerceIn(0, 4)])
+                    }
+                }
+            } else {
+                IconTile(activityIcons[log.kind.coerceIn(0, 4)], activityColors[log.kind.coerceIn(0, 4)])
+            }
             Column(Modifier.weight(1f)) {
                 Text(log.title, fontWeight = FontWeight.Medium, fontSize = 13.sp)
                 Text(log.detail, fontSize = 11.sp, color = Muted)
@@ -219,7 +239,7 @@ fun QuickActionScreen(back: () -> Unit, go: (Screen) -> Unit, record: (Int) -> U
             Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 indices.forEach { index ->
                     Column(
-                        Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(Color.White)
+                        Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(FarmColors.surface)
                             .clickable { record(index) }.padding(vertical = 30.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -420,15 +440,23 @@ fun RecordScreen(
     lands: List<Land> = state.lands,
     saved: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val opsState = operationsViewModel?.uiState?.collectAsState()?.value
-    val availableLands = lands.ifEmpty { state.lands }
+    val activePlantings = plantings.filter { it.status == "ACTIVE" }
+    val activePlotIds = activePlantings.map { it.plotId }.toSet()
+    val availableLands = lands.ifEmpty { state.lands }.sortedWith(
+        compareByDescending<Land> { it.id in activePlotIds }.thenByDescending { it.area }
+    )
     val availableCrops = remember(crops, opsState?.inventory) {
         if (crops.isNotEmpty()) crops
         else if (operationsViewModel == null) cropNames.map { CropOption(it, "preview", it) }
         else emptyList()
     }
 
-    var land by rememberSaveable { mutableStateOf(availableLands.firstOrNull()?.name ?: "") }
+    var activeKind by rememberSaveable(kind) { mutableIntStateOf(kind.coerceIn(0, 3)) }
+    var selectedPlotId by rememberSaveable { mutableStateOf(availableLands.firstOrNull()?.id.orEmpty()) }
+    val land = availableLands.firstOrNull { it.id == selectedPlotId }?.name.orEmpty()
     var crop by rememberSaveable { mutableStateOf(availableCrops.firstOrNull()?.name ?: "") }
     var title by rememberSaveable { mutableStateOf("") }
     var amount by rememberSaveable { mutableStateOf("") }
@@ -437,10 +465,54 @@ fun RecordScreen(
     var expenseCategory by rememberSaveable { mutableStateOf("Vật tư") }
     var careCategory by rememberSaveable { mutableStateOf("Tưới nước") }
     var date by rememberSaveable { mutableStateOf(today()) }
+    var note by rememberSaveable { mutableStateOf("") }
+    var photoUri by rememberSaveable { mutableStateOf("") }
+    var processingImage by remember { mutableStateOf(false) }
+    var pendingCaptureUri by rememberSaveable { mutableStateOf<String?>(null) }
+    var showPhotoSourceDialog by remember { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf("") }
 
-    LaunchedEffect(availableLands.map { it.name }) {
-        if (availableLands.none { it.name == land }) land = availableLands.firstOrNull()?.name.orEmpty()
+    val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            processingImage = true
+            error = ""
+            scope.launch {
+                val persisted = CropImageStore.persistImageFromUri(
+                    context = context,
+                    sourceUri = uri,
+                    targetDirName = "activity_images",
+                    filePrefix = "act"
+                ).getOrNull()
+                processingImage = false
+                if (persisted != null) photoUri = persisted
+                else error = "Không thể đọc ảnh đã chọn. Vui lòng thử lại."
+            }
+        }
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { captured ->
+        val tempUri = pendingCaptureUri?.let { android.net.Uri.parse(it) }
+        pendingCaptureUri = null
+        if (captured && tempUri != null) {
+            processingImage = true
+            error = ""
+            scope.launch {
+                val persisted = CropImageStore.persistImageFromUri(
+                    context = context,
+                    sourceUri = tempUri,
+                    cleanupCacheUri = true,
+                    targetDirName = "activity_images",
+                    filePrefix = "act"
+                ).getOrNull()
+                processingImage = false
+                if (persisted != null) photoUri = persisted
+                else error = "Không thể lưu ảnh vừa chụp."
+            }
+        }
+    }
+
+    LaunchedEffect(availableLands.map { it.id }) {
+        if (availableLands.none { it.id == selectedPlotId }) selectedPlotId = availableLands.firstOrNull()?.id.orEmpty()
     }
     LaunchedEffect(availableCrops.map { it.name }) {
         if (availableCrops.none { it.name == crop }) crop = availableCrops.firstOrNull()?.name.orEmpty()
@@ -455,180 +527,341 @@ fun RecordScreen(
         }
     }
 
-    Page(listOf("Ghi nhận thu hoạch", "Ghi nhận bán hàng", "Thêm chi phí", "Ghi nhật ký")[kind], back) {
-        if (kind != 1) {
-            ChooseField("Thửa đất", availableLands.map { it.name }, land) { land = it; error = "" }
-        } else if (availableLands.isNotEmpty()) {
-            ChooseField("Thửa đất tham chiếu (tùy chọn)", availableLands.map { it.name }, land) { land = it; error = "" }
+    val categoryTabs = listOf(
+        Triple(0, "Thu hoạch", Icons.Outlined.Eco),
+        Triple(1, "Bán hàng", Icons.Outlined.ShoppingCart),
+        Triple(3, "Nhật ký", Icons.Outlined.Description),
+        Triple(2, "Chi phí", Icons.Outlined.AccountBalanceWallet)
+    )
+    val categoryColors = mapOf(
+        0 to Forest,
+        1 to Color(0xFF3A7BD5),
+        3 to Color(0xFF2E9A74),
+        2 to Coral
+    )
+
+    val recordContext = LocalContext.current
+    val harvestCrops = if (activeKind == 0 && operationsViewModel != null) {
+        val cropIds = activePlantings.filter { it.plotId == selectedPlotId }.map { it.cropId }.toSet()
+        availableCrops.filter { it.id in cropIds }
+    } else availableCrops
+    LaunchedEffect(activeKind, selectedPlotId, harvestCrops) {
+        if (harvestCrops.none { it.name == crop }) crop = harvestCrops.firstOrNull()?.name.orEmpty()
+    }
+
+    ReferencePage {
+        Box(Modifier.fillMaxWidth().heightIn(min = 86.dp)) {
+            if (FarmColors.dark) {
+                Icon(Icons.Outlined.Spa, null, Modifier.align(Alignment.CenterEnd).padding(end = 9.dp).size(51.dp), tint = FarmColors.accent)
+            } else ReferenceArt(com.example.agriculture_management.R.drawable.reference_seedling, Modifier.align(Alignment.CenterEnd).size(94.dp, 84.dp))
+            Column(Modifier.padding(end = 77.dp)) {
+                Box(Modifier.size(36.dp).clip(CircleShape).clickable(onClick = back), contentAlignment = Alignment.CenterStart) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Quay lại", tint = ReferenceText, modifier = Modifier.size(20.dp))
+                }
+                Box(Modifier.padding(start = 13.dp)) {
+                    ReferenceTitle("Thêm nhật ký", "Ghi lại hoạt động sản xuất của bạn")
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            categoryTabs.forEach { (tabKind, label, icon) ->
+                val selected = activeKind == tabKind
+                Column(
+                    Modifier.weight(1f).height(73.dp).clip(RoundedCornerShape(15.dp))
+                        .background(if (selected) FarmColors.action else FarmColors.surface)
+                        .clickable { activeKind = tabKind; error = "" },
+                    verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(icon, null, Modifier.size(23.dp), tint = if (selected && tabKind == 0) Color(0xFFD8ED89) else if (selected) Color.White else categoryColors.getValue(tabKind))
+                    Text(label, color = if (selected) Color.White else ReferenceText, fontSize = 11.sp, maxLines = 1)
+                }
+            }
         }
 
-        if (kind < 2) {
-            if (availableCrops.isEmpty()) {
-                FarmCard {
-                    Text("Chưa có loại cây trồng nào.", color = Coral, fontWeight = FontWeight.Medium)
-                    Text("Vui lòng thêm loại cây trồng trước khi ghi thu hoạch hoặc bán hàng.", fontSize = 12.sp, color = Muted)
-                }
-                Spacer(Modifier.height(12.dp))
-            } else {
-                ChooseField("Nông sản (Loại cây)", availableCrops.map { it.name }, crop) { crop = it; error = "" }
-                val chosenCrop = availableCrops.firstOrNull { it.name == crop }
-                if (chosenCrop != null) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        CropThumbnail(chosenCrop.name, chosenCrop.photoUri, Modifier.size(38.dp))
-                        Column {
-                            Text(chosenCrop.name, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                            if (kind == 1) {
-                                Text("Tồn kho hiện có: $selectedCropStockKg kg", fontSize = 12.sp, color = Forest)
-                            }
+        HorizontalDivider(color = ReferenceLine)
+        Text("Thông tin chung", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = ReferenceText)
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            ReferenceFormRow("Ngày thực hiện", date, Icons.Outlined.CalendarToday, click = {
+                val initial = runCatching { LocalDate.parse(date, viDateFormatter) }.getOrDefault(LocalDate.now())
+                android.app.DatePickerDialog(recordContext, { _, y, m, d ->
+                    date = LocalDate.of(y, m + 1, d).format(viDateFormatter)
+                    error = ""
+                }, initial.year, initial.monthValue - 1, initial.dayOfMonth).show()
+            })
+            if (activeKind != 1) ReferenceFormRow(
+                "Thửa đất", land.ifBlank { "Chọn thửa đất" }, Icons.Outlined.LocationOn,
+                choices = availableLands.map { it.id to it.name }, onChoice = { selectedPlotId = it; error = "" }
+            )
+            if (activeKind < 2) ReferenceFormRow(
+                "Loại cây trồng", crop.ifBlank { "Chọn loại cây" }, Icons.Outlined.Eco,
+                choices = harvestCrops.map { it.name to it.name }, onChoice = { crop = it; error = "" }
+            )
+        }
+        if (activeKind == 0 && operationsViewModel != null && harvestCrops.isEmpty()) {
+            Text("Chọn thửa đất có vụ đang trồng để ghi thu hoạch.", color = ReferenceMuted, fontSize = 11.sp)
+        }
+        Text(
+            when (activeKind) {
+                0 -> "Số lượng thu hoạch"
+                1 -> "Thông tin bán hàng"
+                2 -> "Chi tiết chi phí"
+                else -> "Chi tiết chăm sóc"
+            }, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = ReferenceText
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (activeKind == 2) ReferenceFormRow("Hạng mục", expenseCategory, Icons.Outlined.Category,
+                choices = listOf("Vật tư", "Phân bón", "Hạt giống", "Nhân công", "Khác").map { it to it }, onChoice = { expenseCategory = it })
+            if (activeKind == 3) ReferenceFormRow("Công việc", careCategory, Icons.Outlined.Description,
+                choices = careCategoryOptions.map { it to it }, onChoice = { careCategory = it; if (title.isBlank()) title = it })
+            if (activeKind >= 2) ReferenceEntry("Nội dung", title, { title = it; error = "" }, Icons.Outlined.Edit)
+            if (activeKind < 3) ReferenceEntry(
+                if (activeKind == 2) "Số tiền (VNĐ)" else "Sản lượng (kg)", amount,
+                { amount = it.filter(Char::isDigit); error = "" },
+                if (activeKind == 2) Icons.Outlined.AccountBalanceWallet else Icons.Outlined.Scale,
+                if (activeKind == 2) "đ" else "kg", numeric = true
+            )
+            if (activeKind == 1) {
+                Text("Tồn kho: $selectedCropStockKg kg", color = ReferenceGreen, fontSize = 12.sp)
+                ReferenceEntry("Tổng tiền bán (VNĐ)", saleTotalVnd, { saleTotalVnd = it.filter(Char::isDigit); error = "" }, Icons.Outlined.Paid, "đ", numeric = true)
+                ReferenceEntry("Khách hàng (tùy chọn)", customerName, { customerName = it }, Icons.Outlined.Person)
+            }
+        }
+
+        if (activeKind == 0 || activeKind == 3) {
+            Text("Hình ảnh (tùy chọn)", color = ReferenceText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (photoUri.isNotBlank()) {
+                    Box(Modifier.weight(1f).height(89.dp).clip(RoundedCornerShape(12.dp)).background(Pale)) {
+                        UriPhoto(photoUri, "Ảnh hoạt động", Modifier.fillMaxSize()) {
+                            Icon(Icons.Outlined.Image, null, Modifier.align(Alignment.Center))
+                        }
+                        IconButton(onClick = { photoUri = "" }, modifier = Modifier.align(Alignment.TopEnd).padding(3.dp).size(28.dp).clip(CircleShape).background(Color(0xCC1E261D))) {
+                            Icon(Icons.Outlined.Close, "Xóa ảnh", Modifier.size(16.dp), tint = Color.White)
                         }
                     }
                 }
+                Column(
+                    Modifier.weight(1f).height(89.dp).clip(RoundedCornerShape(12.dp)).background(FarmColors.surface)
+                        .border(1.dp, ReferenceLine, RoundedCornerShape(12.dp))
+                        .clickable(enabled = !processingImage && !saving) { showPhotoSourceDialog = true },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
+                ) {
+                    if (processingImage) CircularProgressIndicator(Modifier.size(20.dp), color = ReferenceGreen, strokeWidth = 2.dp)
+                    else {
+                        Icon(Icons.Outlined.CameraAlt, null, Modifier.size(22.dp), tint = ReferenceMuted)
+                        Text("Thêm ảnh", fontSize = 11.sp, color = ReferenceText)
+                    }
+                }
+                Column(
+                    Modifier.weight(1f).heightIn(min = 89.dp).clip(RoundedCornerShape(12.dp)).background(FarmColors.soft).padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
+                ) {
+                    Icon(Icons.Outlined.WbSunny, null, Modifier.size(19.dp), tint = ReferenceGreen)
+                    Text("Ghi lại hình ảnh giúp bạn quản lý tốt hơn", fontSize = 10.sp, lineHeight = 13.sp, color = ReferenceMuted)
+                }
             }
         }
-
-        if (kind == 2) {
-            ChooseField("Hạng mục chi phí", listOf("Vật tư", "Phân bón", "Hạt giống", "Nhân công", "Khác"), expenseCategory) {
-                expenseCategory = it
-            }
-        }
-        if (kind == 3) {
-            ChooseField("Loại công việc", careCategoryOptions, careCategory) {
-                careCategory = it
-                if (title.isBlank()) title = it
-            }
-        }
-        if (kind >= 2) {
-            Field(
-                "Nội dung",
-                title,
-                { title = it; error = "" },
-                if (kind == 2) "Ví dụ: Mua phân hữu cơ" else "Ví dụ: Tưới nước buổi sáng"
+        Text("Ghi chú", color = ReferenceText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(FarmColors.surface)
+                .border(1.dp, ReferenceLine, RoundedCornerShape(12.dp)).padding(horizontal = 11.dp, vertical = 8.dp)
+        ) {
+            BasicTextField(
+                value = note, onValueChange = { if (it.length <= 200) note = it },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp),
+                textStyle = androidx.compose.ui.text.TextStyle(color = ReferenceText, fontSize = 12.sp),
+                cursorBrush = SolidColor(ReferenceGreen),
+                decorationBox = { field ->
+                    Box { if (note.isBlank()) Text("Nhập ghi chú", color = ReferenceMuted, fontSize = 12.sp); field() }
+                }
             )
+            Text("${note.length}/200", Modifier.align(Alignment.End), fontSize = 10.sp, color = ReferenceMuted)
         }
-        if (kind < 3) {
-            Field(
-                if (kind == 2) "Số tiền (đ)" else "Khối lượng (kg)",
-                amount,
-                { amount = it; error = "" },
-                "Nhập số lượng",
-                keyboardType = KeyboardType.Number
-            )
+
+        if (error.isNotBlank()) {
+            Text(error, color = Coral, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
         }
-        if (kind == 1) {
-            Field(
-                "Tổng tiền bán (VNĐ) *",
-                saleTotalVnd,
-                { saleTotalVnd = it; error = "" },
-                "Ví dụ: 350000",
-                keyboardType = KeyboardType.Number
-            )
-            Field(
-                "Khách hàng (tùy chọn)",
-                customerName,
-                { customerName = it },
-                "Mặc định: Khách lẻ"
-            )
-        }
-        DateField("Ngày thực hiện", date) { date = it }
-        if (error.isNotBlank()) Text(error, color = Coral, modifier = Modifier.padding(bottom = 16.dp))
 
-        PrimaryButton(if (saving) "Đang lưu..." else "Lưu hoạt động") {
-            if (saving) return@PrimaryButton
-            val quantity = amount.trim().toIntOrNull() ?: 0
-            val saleAmountLong = saleTotalVnd.trim().toLongOrNull() ?: 0L
+        Spacer(Modifier.height(12.dp))
+        Button(
+            onClick = {
+                if (saving || processingImage) return@Button
+                val quantity = amount.trim().toIntOrNull() ?: 0
+                val saleAmountLong = saleTotalVnd.trim().toLongOrNull() ?: 0L
+                val parsedLocalDate = runCatching { LocalDate.parse(date, viDateFormatter) }.getOrNull()
+                val occurredAtMillis = parsedLocalDate?.let { d ->
+                    val time = if (d == LocalDate.now()) LocalTime.now() else LocalTime.of(9, 0)
+                    d.atTime(time).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                }
 
-            when {
-                kind != 1 && land.isBlank() -> error = "Vui lòng thêm và chọn thửa đất."
-                kind < 2 && crop.isBlank() -> error = "Vui lòng chọn loại nông sản."
-                kind < 3 && quantity <= 0 -> error = "Nhập giá trị nguyên lớn hơn 0."
-                kind == 1 && quantity > selectedCropStockKg -> error = "Kho chỉ còn $selectedCropStockKg kg $crop."
-                kind == 1 && operationsViewModel != null && saleAmountLong <= 0L ->
-                    error = "Vui lòng nhập tổng tiền bán lớn hơn 0 đ."
-                kind >= 2 && title.isBlank() -> error = "Vui lòng nhập nội dung."
-                kind == 0 && selectedCropStockKg.toLong() + quantity > Int.MAX_VALUE ->
-                    error = "Khối lượng vượt giới hạn cho phép."
-                else -> {
-                    if (operationsViewModel != null) {
-                        val selectedPlotId = availableLands.firstOrNull { it.name == land }?.id
-                        val matchedCropId = availableCrops.firstOrNull { it.name == crop }?.id
-                        val matchedPlantingByCrop = plantings.firstOrNull {
-                            it.plotId == selectedPlotId && (matchedCropId == null || it.cropId == matchedCropId || it.cropName == crop)
-                        }
-                        val anyPlantingOnPlot = plantings.firstOrNull { it.plotId == selectedPlotId }
+                when {
+                    activeKind != 1 && land.isBlank() -> error = "Vui lòng thêm và chọn thửa đất."
+                    activeKind < 2 && crop.isBlank() -> error = "Vui lòng chọn loại nông sản."
+                    activeKind < 3 && quantity <= 0 -> error = "Nhập giá trị nguyên lớn hơn 0."
+                    activeKind == 1 && quantity > selectedCropStockKg -> error = "Kho chỉ còn $selectedCropStockKg kg $crop."
+                    activeKind == 1 && operationsViewModel != null && saleAmountLong <= 0L ->
+                        error = "Vui lòng nhập tổng tiền bán lớn hơn 0 đ."
+                    activeKind >= 2 && title.isBlank() -> error = "Vui lòng nhập nội dung."
+                    activeKind == 0 && selectedCropStockKg.toLong() + quantity > Int.MAX_VALUE ->
+                        error = "Khối lượng vượt giới hạn cho phép."
+                    else -> {
+                        val finalNote = note.trim().ifBlank { "$land • $date" }
+                        if (operationsViewModel != null) {
+                            val matchedCropId = availableCrops.firstOrNull { it.name == crop }?.id
+                            val matchedPlantingByCrop = activePlantings.firstOrNull {
+                                it.plotId == selectedPlotId && it.cropId == matchedCropId
+                            }
+                            val anyPlantingOnPlot = activePlantings.firstOrNull { it.plotId == selectedPlotId }
 
-                        when (kind) {
-                            0 -> {
-                                if (matchedPlantingByCrop == null || matchedCropId == null) {
-                                    error = "Thửa \"$land\" chưa có vụ trồng \"$crop\". Vui lòng thêm vụ trồng trước khi ghi thu hoạch."
-                                } else {
-                                    operationsViewModel.recordHarvest(
-                                        plantingId = matchedPlantingByCrop.id,
-                                        cropId = matchedCropId,
+                            when (activeKind) {
+                                0 -> {
+                                    if (matchedPlantingByCrop == null || matchedCropId == null) {
+                                        error = "Thửa \"$land\" chưa có vụ trồng \"$crop\". Vui lòng thêm vụ trồng trước khi ghi thu hoạch."
+                                    } else {
+                                        operationsViewModel.recordHarvest(
+                                            plantingId = matchedPlantingByCrop.id,
+                                            cropId = matchedCropId,
+                                            quantityKg = quantity,
+                                            note = finalNote,
+                                            harvestedAt = occurredAtMillis,
+                                            photoUri = photoUri.ifBlank { null },
+                                            onSuccess = saved
+                                        )
+                                    }
+                                }
+                                1 -> {
+                                    operationsViewModel.recordSale(
+                                        cropName = crop,
                                         quantityKg = quantity,
-                                        note = "$land • $date",
+                                        totalAmountVnd = saleAmountLong,
+                                        customerName = customerName.ifBlank { "Khách lẻ" },
+                                        soldAt = occurredAtMillis,
                                         onSuccess = saved
                                     )
                                 }
-                            }
-                            1 -> {
-                                operationsViewModel.recordSale(
-                                    cropName = crop,
-                                    quantityKg = quantity,
-                                    totalAmountVnd = saleAmountLong,
-                                    customerName = customerName.ifBlank { "Khách lẻ" },
-                                    onSuccess = saved
-                                )
-                            }
-                            2 -> {
-                                operationsViewModel.recordExpense(
-                                    plantingId = anyPlantingOnPlot?.id,
-                                    category = expenseCategory,
-                                    description = title.trim(),
-                                    amountVnd = quantity.toLong(),
-                                    onSuccess = saved
-                                )
-                            }
-                            3 -> {
-                                if (anyPlantingOnPlot == null) {
-                                    error = "Thửa \"$land\" chưa có vụ trồng đang hoạt động để gắn nhật ký."
-                                } else {
-                                    val actType = careCategoryToActivityType(careCategory)
-                                    operationsViewModel.recordCareActivity(
-                                        plantingId = anyPlantingOnPlot.id,
-                                        type = actType,
-                                        title = title.trim(),
-                                        note = "$land • $date",
+                                2 -> {
+                                    operationsViewModel.recordExpense(
+                                        plantingId = anyPlantingOnPlot?.id,
+                                        category = expenseCategory,
+                                        description = title.trim(),
+                                        amountVnd = quantity.toLong(),
+                                        paidAt = occurredAtMillis,
                                         onSuccess = saved
                                     )
                                 }
+                                3 -> {
+                                    if (anyPlantingOnPlot == null) {
+                                        error = "Thửa \"$land\" chưa có vụ trồng đang hoạt động để gắn nhật ký."
+                                    } else {
+                                        val actType = careCategoryToActivityType(careCategory)
+                                        operationsViewModel.recordCareActivity(
+                                            plantingId = anyPlantingOnPlot.id,
+                                            type = actType,
+                                            title = title.trim(),
+                                            note = finalNote,
+                                            performedAt = occurredAtMillis,
+                                            photoUri = photoUri.ifBlank { null },
+                                            onSuccess = saved
+                                        )
+                                    }
+                                }
                             }
-                        }
-                    } else {
-                        state.logs.add(
-                            0,
-                            FarmLog(
-                                title = when (kind) {
-                                    0 -> "Thu hoạch ${crop.lowercase()}"
-                                    1 -> "Bán ${crop.lowercase()}"
-                                    else -> title.trim()
-                                },
-                                detail = land,
-                                date = date,
-                                kind = kind,
-                                amount = if (kind == 1 && saleAmountLong > 0L) saleAmountLong.toInt() else quantity
+                        } else {
+                            state.logs.add(
+                                0,
+                                FarmLog(
+                                    title = when (activeKind) {
+                                        0 -> "Thu hoạch ${crop.lowercase()}"
+                                        1 -> "Bán ${crop.lowercase()}"
+                                        else -> title.trim()
+                                    },
+                                    detail = if (note.isNotBlank()) "$land • ${note.trim()}" else land,
+                                    date = date,
+                                    kind = activeKind,
+                                    amount = if (activeKind == 1 && saleAmountLong > 0L) saleAmountLong.toInt() else quantity,
+                                    photoUri = photoUri.ifBlank { null }
+                                )
                             )
-                        )
-                        if (kind < 2) {
-                            val index = state.products.indexOfFirst { it.name == crop }
-                            val updated = Product(crop, selectedCropStockKg + if (kind == 0) quantity else -quantity)
-                            if (index < 0) state.products.add(updated) else state.products[index] = updated
+                            if (activeKind < 2) {
+                                val index = state.products.indexOfFirst { it.name == crop }
+                                val updated = Product(crop, selectedCropStockKg + if (activeKind == 0) quantity else -quantity)
+                                if (index < 0) state.products.add(updated) else state.products[index] = updated
+                            }
+                            saved()
                         }
-                        saved()
                     }
+                }
+            },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 49.dp),
+            shape = CircleShape,
+            enabled = !saving && !processingImage,
+            colors = ButtonDefaults.buttonColors(containerColor = FarmColors.action, contentColor = Color.White)
+        ) {
+            Icon(Icons.Outlined.Description, null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(if (saving) "Đang lưu..." else "Lưu nhật ký", fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+
+    if (showPhotoSourceDialog) {
+        AlertDialog(
+            onDismissRequest = { showPhotoSourceDialog = false },
+            title = { Text("Chọn nguồn ảnh") },
+            text = { Text("Chụp ảnh trực tiếp bằng camera hoặc chọn ảnh từ thư viện thiết bị.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showPhotoSourceDialog = false
+                    val captureUri = runCatching { CropImageStore.createTempCaptureUri(context) }.getOrNull()
+                    if (captureUri == null) {
+                        error = "Không thể khởi tạo tệp chụp ảnh."
+                    } else {
+                        pendingCaptureUri = captureUri.toString()
+                        cameraLauncher.launch(captureUri)
+                    }
+                }) { Text("Chụp ảnh") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showPhotoSourceDialog = false
+                    galleryPicker.launch(arrayOf("image/*"))
+                }) { Text("Thư viện") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ReferenceFormRow(
+    label: String,
+    value: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    choices: List<Pair<String, String>> = emptyList(),
+    click: (() -> Unit)? = null,
+    onChoice: (String) -> Unit = {}
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, Modifier.weight(.9f), fontSize = 12.sp, color = ReferenceMuted)
+        Box(Modifier.weight(2f)) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 42.dp).clip(RoundedCornerShape(11.dp)).background(FarmColors.surface)
+                    .border(1.dp, ReferenceLine, RoundedCornerShape(11.dp))
+                    .clickable(enabled = click != null || choices.isNotEmpty()) { if (click != null) click() else expanded = true }
+                    .padding(horizontal = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(icon, null, Modifier.size(17.dp), tint = ReferenceGreen)
+                Text(value, Modifier.weight(1f), color = ReferenceText, fontSize = 12.sp, maxLines = 1)
+                Icon(Icons.Outlined.ArrowDropDown, null, Modifier.size(18.dp), tint = ReferenceText)
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                choices.forEach { (id, name) ->
+                    DropdownMenuItem(text = { Text(name) }, onClick = { onChoice(id); expanded = false })
                 }
             }
         }
@@ -636,234 +869,184 @@ fun RecordScreen(
 }
 
 @Composable
-fun ReportScreen(back: () -> Unit, operationsViewModel: FarmOperationsViewModel? = null) {
-    val opsState = operationsViewModel?.uiState?.collectAsState()?.value
-    val vndFormatter = remember { NumberFormat.getIntegerInstance(Locale.forLanguageTag("vi-VN")) }
+private fun ReferenceEntry(
+    label: String,
+    value: String,
+    onChange: (String) -> Unit,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    unit: String = "",
+    numeric: Boolean = false
+) {
+    val requester = remember { androidx.compose.ui.focus.FocusRequester() }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 49.dp).clip(RoundedCornerShape(11.dp)).background(FarmColors.surface)
+            .border(1.dp, ReferenceLine, RoundedCornerShape(11.dp)).clickable { requester.requestFocus() }.padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(11.dp)
+    ) {
+        Icon(icon, null, Modifier.size(21.dp), tint = ReferenceMuted)
+        Column(Modifier.weight(1f).padding(vertical = 5.dp)) {
+            Text(label, color = ReferenceMuted, fontSize = 10.sp)
+            BasicTextField(
+                value, onChange, modifier = Modifier.fillMaxWidth().focusRequester(requester).semantics { contentDescription = label },
+                singleLine = true,
+                textStyle = androidx.compose.ui.text.TextStyle(color = ReferenceText, fontSize = 16.sp, fontWeight = FontWeight.Bold),
+                cursorBrush = SolidColor(ReferenceGreen),
+                keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Number else KeyboardType.Text),
+                decorationBox = { field ->
+                    Box { if (value.isEmpty()) Text(if (numeric) "Nhập số lượng" else "Nhập nội dung", color = ReferenceMuted, fontSize = 15.sp); field() }
+                }
+            )
+        }
+        if (unit.isNotBlank()) Text(unit, fontSize = 12.sp, color = ReferenceMuted)
+    }
+}
+
+@Composable
+fun ReportScreen(
+    operationsViewModel: FarmOperationsViewModel? = null,
+    farmId: String = "",
+    openLogs: () -> Unit = {}
+) {
+    val state = operationsViewModel?.uiState?.collectAsState()?.value
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("farm_report_targets", android.content.Context.MODE_PRIVATE) }
+    val currentMonth = java.time.YearMonth.now()
+    val monthFormatter = remember { DateTimeFormatter.ofPattern("M/yyyy") }
+    var selected by rememberSaveable { mutableStateOf(currentMonth.toString()) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    var monthMenu by remember { mutableStateOf(false) }
+    var targetDialog by remember { mutableStateOf(false) }
+    val month = selected.takeIf { it.isNotEmpty() }?.let { java.time.YearMonth.parse(it) }
+    val targetKey = "$farmId:$selected"
+    var target by remember(targetKey) { mutableStateOf(prefs.getLong(targetKey, 0L)) }
 
-    val availablePeriods = remember(opsState) {
-        val currentMonth = LocalDate.now().format(viMonthFormatter)
-        val months = buildSet {
-            add(currentMonth)
-            opsState?.harvests?.forEach { add(formatEpochMonth(it.harvestedAt)) }
-            opsState?.sales?.filter { it.status == FarmRecordStatus.POSTED }?.forEach { add(formatEpochMonth(it.soldAt)) }
-            opsState?.expenses?.filter { it.status == FarmRecordStatus.POSTED }?.forEach { add(formatEpochMonth(it.paidAt)) }
-        }.sortedDescending()
-        listOf("Tất cả") + months
-    }
+    fun period(epochMs: Long): java.time.YearMonth =
+        java.time.YearMonth.from(Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()))
 
-    var selectedPeriod by rememberSaveable { mutableStateOf("Tất cả") }
-    if (selectedPeriod !in availablePeriods) selectedPeriod = "Tất cả"
+    val harvests = state?.harvests.orEmpty()
+    val sales = state?.sales.orEmpty().filter { it.status == FarmRecordStatus.POSTED }
+    val expenses = state?.expenses.orEmpty().filter { it.status == FarmRecordStatus.POSTED }
+    val harvestByMonth = harvests.groupBy { period(it.harvestedAt) }.mapValues { (_, rows) -> rows.sumOf { it.quantityGrams } }
+    val saleByMonth = sales.groupBy { period(it.soldAt) }.mapValues { (_, rows) -> rows.sumOf { it.totalVnd } }
+    val expenseByMonth = expenses.groupBy { period(it.paidAt) }.mapValues { (_, rows) -> rows.sumOf { it.amountVnd } }
+    val periods = (harvestByMonth.keys + saleByMonth.keys + expenseByMonth.keys + currentMonth).sortedDescending()
+    val chartMonth = month ?: periods.first()
+    val chartMonths = (5L downTo 0L).map { chartMonth.minusMonths(it) }
+    val prevMonth = chartMonth.minusMonths(1)
+    fun sumFor(values: Map<java.time.YearMonth, Long>): Long = if (month == null) values.values.sum() else values[month] ?: 0L
+    fun monthGrowth(values: Map<java.time.YearMonth, Long>): Int? =
+        computeGrowthPercent(values[chartMonth] ?: 0L, values[prevMonth] ?: 0L)
 
-    val filteredHarvests = remember(opsState?.harvests, selectedPeriod) {
-        (opsState?.harvests ?: emptyList()).filter {
-            selectedPeriod == "Tất cả" || formatEpochMonth(it.harvestedAt) == selectedPeriod
-        }
-    }
-    val filteredSales = remember(opsState?.sales, selectedPeriod) {
-        (opsState?.sales ?: emptyList()).filter {
-            it.status == FarmRecordStatus.POSTED &&
-                (selectedPeriod == "Tất cả" || formatEpochMonth(it.soldAt) == selectedPeriod)
-        }
-    }
-    val filteredExpenses = remember(opsState?.expenses, selectedPeriod) {
-        (opsState?.expenses ?: emptyList()).filter {
-            it.status == FarmRecordStatus.POSTED &&
-                (selectedPeriod == "Tất cả" || formatEpochMonth(it.paidAt) == selectedPeriod)
-        }
-    }
+    val harvestGrams = sumFor(harvestByMonth)
+    val harvestKg = harvestGrams / 1000L
+    val revenue = sumFor(saleByMonth)
+    val expense = sumFor(expenseByMonth)
+    val stockTrend = state?.report?.stockTrend(chartMonth).orEmpty()
+    val stock = if (month == null || month == currentMonth) state?.inventory.orEmpty().sumOf { it.totalKg }.toLong()
+        else (stockTrend.lastOrNull() ?: 0L) / 1000L
+    val stockGrowth = if (stockTrend.size >= 2) computeGrowthPercent(stockTrend.last(), stockTrend[stockTrend.lastIndex - 1]) else null
+    val tabs = listOf("Tổng quan", "Sản lượng", "Doanh thu", "Chi phí")
+    val progress = if (target > 0L) (harvestGrams / 10.0 / target).toInt().coerceIn(0, 100) else 0
 
-    val totalHarvestGrams = filteredHarvests.sumOf { it.quantityGrams }
-    val totalRevenueVnd = filteredSales.sumOf { it.totalVnd }
-    val totalExpenseVnd = filteredExpenses.sumOf { it.amountVnd }
-    val netProfitVnd = totalRevenueVnd - totalExpenseVnd
-
-    val barData: List<Pair<String, Long>> = remember(tab, selectedPeriod, filteredHarvests, filteredSales, filteredExpenses) {
-        if (selectedPeriod == "Tất cả") {
-            val months = buildSet {
-                filteredHarvests.forEach { add(formatEpochMonth(it.harvestedAt)) }
-                filteredSales.forEach { add(formatEpochMonth(it.soldAt)) }
-                filteredExpenses.forEach { add(formatEpochMonth(it.paidAt)) }
-            }.sortedBy {
-                val p = it.split("/")
-                if (p.size == 2) "${p[1]}-${p[0]}" else it
-            }.takeLast(6)
-
-            if (months.isEmpty()) emptyList()
-            else months.map { m ->
-                val value = when (tab) {
-                    0 -> filteredHarvests.filter { formatEpochMonth(it.harvestedAt) == m }.sumOf { it.quantityGrams } / 1000L
-                    1 -> filteredSales.filter { formatEpochMonth(it.soldAt) == m }.sumOf { it.totalVnd } / 1000L
-                    else -> filteredExpenses.filter { formatEpochMonth(it.paidAt) == m }.sumOf { it.amountVnd } / 1000L
+    ReferencePage {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Box(Modifier.weight(1f)) { ReferenceTitle("Báo cáo", "Tổng quan hiệu quả sản xuất") }
+            Box {
+                Row(
+                    Modifier.clip(RoundedCornerShape(12.dp)).background(FarmColors.surface).clickable { monthMenu = true }.padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(Icons.Outlined.CalendarToday, null, Modifier.size(14.dp), tint = ReferenceText)
+                    Text(month?.let { "Tháng ${it.format(monthFormatter)}" } ?: "Tất cả", color = ReferenceText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Icon(Icons.Outlined.ArrowDropDown, null, Modifier.size(15.dp), tint = ReferenceText)
                 }
-                "T${m.substringBefore("/")}" to value
-            }
-        } else {
-            fun weekOfMonth(epochMs: Long): Int {
-                val day = Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).toLocalDate().dayOfMonth
-                return ((day - 1) / 7).coerceIn(0, 3)
-            }
-            (0..3).map { w ->
-                val value = when (tab) {
-                    0 -> filteredHarvests.filter { weekOfMonth(it.harvestedAt) == w }.sumOf { it.quantityGrams } / 1000L
-                    1 -> filteredSales.filter { weekOfMonth(it.soldAt) == w }.sumOf { it.totalVnd } / 1000L
-                    else -> filteredExpenses.filter { weekOfMonth(it.paidAt) == w }.sumOf { it.amountVnd } / 1000L
-                }
-                "Tuần ${w + 1}" to value
-            }
-        }
-    }
-
-    val breakdownRows: List<Pair<String, Long>> = remember(tab, selectedPeriod, filteredHarvests, filteredExpenses, opsState?.report) {
-        when (tab) {
-            0 -> filteredHarvests.groupBy { it.cropName }
-                .map { (cropName, items) -> cropName to (items.sumOf { it.quantityGrams } / 1000L) }
-                .filter { it.second > 0L }
-                .sortedByDescending { it.second }
-            1 -> {
-                val byCrop = opsState?.report?.revenueByCrop ?: emptyList()
-                if (selectedPeriod == "Tất cả" && byCrop.isNotEmpty()) {
-                    byCrop.map { it.cropName to (it.totalVnd / 1000L) }.filter { it.second > 0L }
-                } else {
-                    filteredSales.groupBy { it.customerName?.ifBlank { "Khách lẻ" } ?: "Khách lẻ" }
-                        .map { (cust, items) -> cust to (items.sumOf { it.totalVnd } / 1000L) }
-                        .filter { it.second > 0L }
-                        .sortedByDescending { it.second }
+                DropdownMenu(expanded = monthMenu, onDismissRequest = { monthMenu = false }) {
+                    DropdownMenuItem(text = { Text("Tất cả") }, onClick = { selected = ""; monthMenu = false })
+                    periods.forEach { item ->
+                        DropdownMenuItem(text = { Text("Tháng ${item.format(monthFormatter)}") }, onClick = { selected = item.toString(); monthMenu = false })
+                    }
                 }
             }
-            else -> filteredExpenses.groupBy { it.category }
-                .map { (cat, items) -> cat to (items.sumOf { it.amountVnd } / 1000L) }
-                .filter { it.second > 0L }
-                .sortedByDescending { it.second }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            tabs.forEachIndexed { index, label -> ReferenceChip(label, tab == index, { tab = index }, Modifier.weight(if (index == 3) .75f else 1f)) }
+        }
+        ReferenceMetrics(
+            ReferenceMetric(referenceKg(harvestGrams), monthGrowth(harvestByMonth)),
+            ReferenceMetric("${number(revenue)} đ", monthGrowth(saleByMonth)),
+            ReferenceMetric("${number(expense)} đ", monthGrowth(expenseByMonth)),
+            ReferenceMetric("${number(stock)} kg", stockGrowth),
+            tinted = true
+        )
+        val chart = chartMonths.map { item ->
+            val label = "T${item.monthValue}"
+            when (tab) {
+                1 -> Triple(label, (harvestByMonth[item] ?: 0L) / 1000L, 0L)
+                2 -> Triple(label, saleByMonth[item] ?: 0L, 0L)
+                3 -> Triple(label, expenseByMonth[item] ?: 0L, 0L)
+                else -> Triple(label, saleByMonth[item] ?: 0L, expenseByMonth[item] ?: 0L)
+            }
+        }
+        ReferenceBars(if (tab == 0) "Doanh thu & Chi phí" else tabs[tab], chart, if (tab == 0) listOf("Doanh thu", "Chi phí") else listOf(tabs[tab]), inKg = tab == 1)
+
+        if (tab == 0 || tab == 1) {
+            ReferenceHarvestProgress(progress, harvestKg, target, onTarget = { targetDialog = true })
+        }
+        if (tab > 0) {
+            val breakdown = when (tab) {
+                1 -> harvests.filter { month == null || period(it.harvestedAt) == month }
+                    .groupBy { it.cropName }.mapValues { (_, rows) -> rows.sumOf { it.quantityGrams } }
+                2 -> sales.filter { month == null || period(it.soldAt) == month }
+                    .groupBy { it.customerName.orEmpty().ifBlank { "Khách lẻ" } }.mapValues { (_, rows) -> rows.sumOf { it.totalVnd } }
+                else -> expenses.filter { month == null || period(it.paidAt) == month }
+                    .groupBy { it.category }.mapValues { (_, rows) -> rows.sumOf { it.amountVnd } }
+            }
+            if (breakdown.isNotEmpty()) ReferenceCard {
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(listOf("", "Theo loại cây", "Theo khách hàng", "Theo hạng mục")[tab], fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    breakdown.entries.sortedByDescending { it.value }.forEach { (label, amount) ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(label, Modifier.weight(1f), fontSize = 12.sp)
+                            Text(if (tab == 1) referenceKg(amount) else "${number(amount)} đ", fontSize = 12.sp)
+                        }
+                        LinearProgressIndicator(progress = { amount.toFloat() / breakdown.values.max().coerceAtLeast(1L) }, color = ReferenceGreen, trackColor = ReferenceLine, modifier = Modifier.fillMaxWidth().height(4.dp))
+                    }
+                }
+            }
+        }
+        val insight = buildReportInsight(harvestKg, (harvestByMonth[prevMonth] ?: 0L) / 1000L, revenue, expense)
+        ReferenceCard(Modifier.fillMaxWidth(), FarmColors.soft, onClick = openLogs) {
+            Row(Modifier.padding(9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ReferenceIcon(Icons.Outlined.Eco, ReferenceGreen)
+                Column(Modifier.weight(1f)) {
+                    Text(insight, fontSize = 11.sp, color = ReferenceText)
+                    Text("Lợi nhuận: ${number(revenue - expense)} đ", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = ReferenceGreen)
+                }
+                Icon(Icons.Outlined.ChevronRight, "Xem nhật ký", tint = ReferenceGreen)
+            }
         }
     }
-
-    Page("Báo cáo", back) {
-        ChooseField("Thời gian", availablePeriods, selectedPeriod) { selectedPeriod = it }
-        Tabs(listOf("Sản lượng", "Doanh thu", "Chi phí"), tab) { tab = it }
-        Spacer(Modifier.height(17.dp))
-
-        FarmCard {
-            Text(listOf("Tổng sản lượng", "Tổng doanh thu", "Tổng chi phí")[tab], color = Muted)
-            val headlineValue = when (tab) {
-                0 -> {
-                    val kg = totalHarvestGrams / 1000.0
-                    if (totalHarvestGrams % 1000L == 0L) "${totalHarvestGrams / 1000L} kg"
-                    else String.format(Locale.forLanguageTag("vi-VN"), "%.1f kg", kg)
-                }
-                1 -> "${vndFormatter.format(totalRevenueVnd)} đ"
-                else -> "${vndFormatter.format(totalExpenseVnd)} đ"
-            }
-            Text(headlineValue, style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(vertical = 6.dp))
-            Text(
-                "Lợi nhuận ròng: ${vndFormatter.format(netProfitVnd)} đ",
-                color = if (netProfitVnd >= 0) Forest else Coral,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium
-            )
-            Text(
-                if (tab == 0) "Đơn vị biểu đồ: kg" else "Đơn vị biểu đồ: nghìn đồng (k)",
-                fontSize = 10.sp,
-                color = Muted,
-                modifier = Modifier.padding(top = 8.dp)
-            )
-            Spacer(Modifier.height(18.dp))
-
-            val maxVal = (barData.maxOfOrNull { it.second } ?: 0L).coerceAtLeast(1L)
-            val roundedMax = ((maxVal + 9L) / 10L) * 10L
-            if (barData.isEmpty() || barData.all { it.second == 0L }) {
-                Text(
-                    "Chưa có dữ liệu phát sinh trong kỳ \"$selectedPeriod\".",
-                    color = Muted,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(vertical = 24.dp)
+    if (targetDialog) {
+        var value by rememberSaveable { mutableStateOf(target.takeIf { it > 0L }?.toString().orEmpty()) }
+        AlertDialog(
+            onDismissRequest = { targetDialog = false },
+            title = { Text("Mục tiêu thu hoạch") },
+            text = {
+                OutlinedTextField(
+                    value, { value = it.filter(Char::isDigit).take(9) }, singleLine = true,
+                    label = { Text("Sản lượng mục tiêu (kg)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                 )
-            } else {
-                Row(Modifier.fillMaxWidth().height(165.dp)) {
-                    Column(Modifier.fillMaxHeight().width(36.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                        (3 downTo 0).forEach { Text("${roundedMax * it / 3}", fontSize = 9.sp, color = Muted) }
-                    }
-                    Canvas(
-                        Modifier.weight(1f).fillMaxHeight()
-                            .semantics { contentDescription = "Biểu đồ thống kê thực tế" }
-                    ) {
-                        repeat(4) { i ->
-                            val y = size.height * i / 3
-                            drawLine(Line, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
-                        }
-                        val slot = size.width / barData.size
-                        barData.forEachIndexed { i, (_, value) ->
-                            val height = size.height * value.toFloat() / roundedMax.toFloat()
-                            drawRoundRect(
-                                if (i % 2 == 0) Forest else Leaf,
-                                Offset(slot * i + slot * .24f, size.height - height),
-                                Size(slot * .40f, height),
-                                CornerRadius(7f)
-                            )
-                        }
-                    }
-                }
-                Row(Modifier.fillMaxWidth().padding(start = 36.dp, top = 10.dp), horizontalArrangement = Arrangement.SpaceAround) {
-                    barData.forEach { (label, _) -> Text(label, fontSize = 10.sp, color = Muted) }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
-        FarmCard {
-            Text(
-                when (tab) {
-                    0 -> "Sản lượng theo loại cây"
-                    1 -> if (selectedPeriod == "Tất cả" && (opsState?.report?.revenueByCrop?.isNotEmpty() == true)) "Doanh thu theo loại cây" else "Doanh thu theo khách hàng"
-                    else -> "Chi phí theo hạng mục"
-                },
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(16.dp))
-            if (breakdownRows.isEmpty()) {
-                Text("Chưa có số liệu phân bổ trong kỳ này.", color = Muted, fontSize = 12.sp)
-            } else {
-                val topRows = breakdownRows.take(5)
-                val colors = listOf(Forest, Leaf, Color(0xFF6AAF9D), Coral, Violet)
-                val totalSum = topRows.sumOf { it.second }.coerceAtLeast(1L).toFloat()
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    Canvas(
-                        Modifier.size(115.dp)
-                            .semantics { contentDescription = "Biểu đồ phân bổ thực tế" }
-                    ) {
-                        var start = -90f
-                        topRows.forEachIndexed { i, (_, v) ->
-                            val sweep = (v.toFloat() / totalSum) * 360f
-                            val gap = if (topRows.size > 1) 3f else 0f
-                            drawArc(
-                                colors[i % colors.size],
-                                start,
-                                (sweep - gap).coerceAtLeast(1f),
-                                false,
-                                Offset(12.dp.toPx(), 12.dp.toPx()),
-                                Size(size.width - 24.dp.toPx(), size.height - 24.dp.toPx()),
-                                style = Stroke(19.dp.toPx(), cap = StrokeCap.Butt)
-                            )
-                            start += sweep
-                        }
-                    }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        topRows.forEachIndexed { i, (label, value) ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(7.dp).background(colors[i % colors.size], CircleShape))
-                                Spacer(Modifier.width(6.dp))
-                                Text(label, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                                Text(
-                                    if (tab == 0) "${number(value)} kg" else "${number(value)}k",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    target = value.toLongOrNull() ?: 0L
+                    prefs.edit().apply { if (target > 0L) putLong(targetKey, target) else remove(targetKey) }.apply()
+                    targetDialog = false
+                }) { Text("Lưu") }
+            },
+            dismissButton = { TextButton(onClick = { targetDialog = false }) { Text("Hủy") } }
+        )
     }
 }
 
@@ -930,7 +1113,7 @@ fun InventoryScreen(
                     val lotCount = stockLots.count { it.cropId == item.cropId && it.availableGrams > 0L }
                     Row(
                         Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(16.dp))
-                            .background(Color.White).clickable {
+                            .background(FarmColors.surface).clickable {
                                 selectedCropId = item.cropId
                                 selectedCropName = item.cropName
                                 quantity = item.totalKg.toString()
@@ -974,7 +1157,7 @@ fun InventoryScreen(
             rows.forEach { product ->
                 Row(
                     Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(16.dp))
-                        .background(Color.White).clickable {
+                        .background(FarmColors.surface).clickable {
                             selectedCropName = product.name
                             quantity = product.quantity.toString()
                             error = ""

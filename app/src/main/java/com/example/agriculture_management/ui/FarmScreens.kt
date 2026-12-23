@@ -11,6 +11,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -34,18 +35,20 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.agriculture_management.data.local.FarmReportSummary
+import com.example.agriculture_management.data.local.dao.FarmReportSummary
 import com.example.agriculture_management.data.local.entity.ExpenseEntity
 import com.example.agriculture_management.platform.file.CropImageStore
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @Composable
 fun CropIcon(name: String, modifier: Modifier = Modifier) {
-    val color=if(name=="Cà chua" || name=="Ớt") Coral else Forest
+    val forest = Forest
+    val color=if(name=="Cà chua" || name=="Ớt") Coral else forest
     Box(modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(color.copy(alpha=.09f)),contentAlignment=Alignment.Center) {
         if(name=="Khác") Icon(Icons.Outlined.MoreHoriz,null,Modifier.size(30.dp),tint=Muted)
         else Canvas(Modifier.size(34.dp)) {
@@ -67,8 +70,8 @@ fun CropIcon(name: String, modifier: Modifier = Modifier) {
                         moveTo(w*.49f,h*.36f);lineTo(w*.24f,h*.24f);lineTo(w*.42f,h*.25f)
                         lineTo(w*.4f,h*.12f);lineTo(w*.53f,h*.25f);lineTo(w*.75f,h*.19f)
                         lineTo(w*.62f,h*.32f);lineTo(w*.71f,h*.4f);lineTo(w*.51f,h*.35f);close()
-                    },Forest)
-                    drawLine(Forest,point(.49f,.3f),point(.56f,.08f),2.dp.toPx())
+                    },forest)
+                    drawLine(forest,point(.49f,.3f),point(.56f,.08f),2.dp.toPx())
                 }
                 "Ớt" -> {
                     drawPath(androidx.compose.ui.graphics.Path().apply {
@@ -77,14 +80,14 @@ fun CropIcon(name: String, modifier: Modifier = Modifier) {
                     },Color(0xFFD83F34))
                     drawPath(androidx.compose.ui.graphics.Path().apply { moveTo(w*.6f,h*.37f);quadraticTo(w*.62f,h*.58f,w*.32f,h*.79f) },
                         Color(0xFFFF9D78),style=androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
-                    drawPath(androidx.compose.ui.graphics.Path().apply {moveTo(w*.53f,h*.3f);quadraticTo(w*.7f,h*.19f,w*.74f,h*.06f)},Forest,style=androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx()))
+                    drawPath(androidx.compose.ui.graphics.Path().apply {moveTo(w*.53f,h*.3f);quadraticTo(w*.7f,h*.19f,w*.74f,h*.06f)},forest,style=androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx()))
                 }
                 "Rau muống" -> {
-                    drawLine(Forest,point(.32f,.97f),point(.66f,.10f),1.5.dp.toPx())
-                    leaf(.36f,.84f,.17f,.38f,Leaf);leaf(.45f,.65f,.75f,.13f,Forest);leaf(.52f,.87f,.90f,.4f,Leaf)
+                    drawLine(forest,point(.32f,.97f),point(.66f,.10f),1.5.dp.toPx())
+                    leaf(.36f,.84f,.17f,.38f,Leaf);leaf(.45f,.65f,.75f,.13f,forest);leaf(.52f,.87f,.90f,.4f,Leaf)
                 }
                 else -> {
-                    leaf(.46f,.94f,.24f,.2f,Forest);leaf(.52f,.91f,.7f,.12f,Leaf)
+                    leaf(.46f,.94f,.24f,.2f,forest);leaf(.52f,.91f,.7f,.12f,Leaf)
                     leaf(.49f,.9f,.44f,.05f,Color(0xFF6E9A47));leaf(.42f,.87f,.12f,.40f,Leaf)
                     leaf(.53f,.93f,.86f,.38f,Color(0xFF629846))
                 }
@@ -291,159 +294,6 @@ fun LocalPhotoPicker(
             ) {
                 Text("Xóa ảnh", fontSize = 12.sp, color = Coral)
             }
-        }
-    }
-}
-
-@Composable
-fun HomeScreen(
-    state: FarmState,
-    go: (Screen) -> Unit,
-    detail: (String) -> Unit,
-    lands: List<Land> = state.lands,
-    displayName: String = state.name.ifBlank { "Nhà nông" },
-    farmName: String = "",
-    cropsCount: Int = 0,
-    report: FarmReportSummary = FarmReportSummary(),
-    recentLogs: List<FarmLog> = state.logs
-) {
-    val vndFormatter = remember { NumberFormat.getIntegerInstance(Locale.forLanguageTag("vi-VN")) }
-    val harvestKgText = remember(report.totalHarvestGrams) {
-        val kg = report.totalHarvestGrams / 1000.0
-        if (report.totalHarvestGrams % 1000L == 0L) "${(report.totalHarvestGrams / 1000L)} kg"
-        else String.format(Locale.forLanguageTag("vi-VN"), "%.1f kg", kg)
-    }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(if (farmName.isBlank()) "Xin chào," else farmName, color = Muted, fontSize = 12.sp)
-                Text("$displayName 👋", style = MaterialTheme.typography.titleLarge)
-            }
-            IconButton(onClick = { go(Screen.Profile) }, modifier = Modifier.clip(CircleShape).background(Pale)) { LeafMark(Modifier.size(30.dp)) }
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(top = 24.dp).clip(RoundedCornerShape(16.dp)).background(Pale).clickable { go(Screen.AddPlanting) }.padding(18.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            LeafMark(Modifier.size(43.dp)); Spacer(Modifier.width(16.dp))
-            Column { Text("Mùa vụ mới đang chờ!", fontWeight = FontWeight.SemiBold); Text("Bắt đầu ghi nhật ký hôm nay", fontSize = 12.sp, color = Forest) }
-        }
-        Section("Tổng quan hôm nay")
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Metric("${lands.count { it.crop.isNotBlank() }}", "Thửa đất đang trồng", Icons.Outlined.Assignment, Forest, Modifier.weight(1f)) { go(Screen.Lands) }
-            Metric("$cropsCount", "Loại cây trồng", Icons.Outlined.Eco, Leaf, Modifier.weight(1f)) { go(Screen.Crops) }
-        }
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Metric(harvestKgText, "Tổng sản lượng", Icons.Outlined.LocalFlorist, Color(0xFFD5A04D), Modifier.weight(1f)) { go(Screen.Report) }
-            Metric("${vndFormatter.format(report.totalRevenueVnd)} đ", "Tổng doanh thu", Icons.Outlined.AccountBalanceWallet, Forest, Modifier.weight(1f)) { go(Screen.Report) }
-        }
-        Section("Hoạt động gần đây", "Xem tất cả") { go(Screen.Logs) }
-        if (recentLogs.isEmpty()) {
-            FarmCard {
-                Text("Chưa có hoạt động nào.", fontWeight = FontWeight.Medium)
-                Text("Nhấn \"Ghi nhanh hoạt động\" để ghi thu hoạch, bán hàng hoặc chi phí.", fontSize = 12.sp, color = Muted)
-            }
-            Spacer(Modifier.height(9.dp))
-        } else {
-            recentLogs.take(2).forEach { LogCard(it); Spacer(Modifier.height(9.dp)) }
-        }
-        PrimaryButton("＋  Ghi nhanh hoạt động", pale = true) { go(Screen.QuickAction) }
-        Section("Nông trại của bạn", "Quản lý") { go(Screen.Lands) }
-        if (lands.isEmpty()) {
-            FarmCard(Modifier.clickable { go(Screen.AddLand) }) {
-                Text("Chưa có thửa đất nào", fontWeight = FontWeight.SemiBold)
-                Text("Nhấn để thêm thửa đất đầu tiên cho nông trại.", fontSize = 12.sp, color = Forest)
-            }
-        } else {
-            lands.take(2).forEach { LandRow(it) { detail(it.id) }; Spacer(Modifier.height(10.dp)) }
-        }
-        Row(Modifier.padding(top = 18.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = { go(Screen.Crops) }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Cây trồng", fontSize = 12.sp) }
-            TextButton(onClick = { go(Screen.Inventory) }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Kho hàng", fontSize = 12.sp) }
-            TextButton(onClick = { go(Screen.Reminders) }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Nhắc việc", fontSize = 12.sp) }
-            IconButton(onClick = { go(Screen.Settings) }) { Icon(Icons.Outlined.Settings, "Cài đặt", tint = Forest) }
-            IconButton(onClick = { go(Screen.More) }) { Icon(Icons.Outlined.MoreHoriz, "Thêm", tint = Forest) }
-        }
-    }
-}
-
-@Composable
-private fun Metric(value: String,label: String,icon: androidx.compose.ui.graphics.vector.ImageVector,color: Color,modifier: Modifier,onClick:()->Unit) {
-    FarmCard(modifier.clickable(onClick=onClick)) {
-        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)) {
-            IconTile(icon,color,30)
-            Column(Modifier.weight(1f)) { Text(value,fontSize=17.sp,fontWeight=FontWeight.Bold);Text(label,fontSize=10.sp,color=Muted) }
-        }
-    }
-}
-
-@Composable
-fun LandRow(land: Land, onClick:()->Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White).clickable(onClick=onClick).padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
-        LandImage(land,Modifier.size(85.dp));Spacer(Modifier.width(13.dp))
-        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)) {
-            Text(land.name,fontWeight=FontWeight.SemiBold,fontSize=15.sp)
-            Badge(if(land.crop.isBlank()) "Để trống" else "Đang trồng",if(land.crop.isBlank()) Muted else Forest)
-            Text("${number(land.area)} m² | ${land.crop.ifBlank { "Chưa trồng" }}",fontSize=11.sp,color=Muted)
-        }
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight,null,Modifier.size(19.dp),tint=Muted)
-    }
-}
-
-@Composable
-fun LandListScreen(
-    state: FarmState,
-    back: () -> Unit,
-    add: () -> Unit,
-    detail: (String) -> Unit,
-    lands: List<Land> = state.lands,
-    archivedLands: List<Land> = emptyList(),
-    onRestorePlot: ((String) -> Unit)? = null
-) {
-    var selected by rememberSaveable { mutableIntStateOf(0) }
-    Page("Thửa đất", back, action = { TextButton(onClick = add) { Icon(Icons.Outlined.Add, null, Modifier.size(18.dp)); Text("Thêm") } }) {
-        Tabs(
-            listOf(
-                "Tất cả (${lands.size})",
-                "Đang trồng",
-                "Để trống",
-                "Đã ẩn (${archivedLands.size})"
-            ),
-            selected
-        ) { selected = it }
-        Spacer(Modifier.height(20.dp))
-        if (selected == 3) {
-            if (archivedLands.isEmpty()) {
-                Text("Chưa có thửa đất nào được lưu trữ.", color = Muted, modifier = Modifier.padding(vertical = 32.dp))
-            } else {
-                archivedLands.forEach { land ->
-                    FarmCard {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            LandImage(land, Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)))
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(land.name, fontWeight = FontWeight.SemiBold)
-                                Text("${number(land.area)} m²", color = Muted, fontSize = 12.sp)
-                                if (land.location.isNotBlank()) Text(land.location, color = Muted, fontSize = 11.sp)
-                            }
-                            if (onRestorePlot != null) {
-                                OutlinedButton(
-                                    onClick = { onRestorePlot(land.id) },
-                                    shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
-                                    Text("Khôi phục", fontSize = 12.sp, color = Forest)
-                                }
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                }
-            }
-        } else {
-            val filtered = lands.filter { selected == 0 || (selected == 1 && it.crop.isNotBlank()) || (selected == 2 && it.crop.isBlank()) }
-            filtered.forEach { land -> LandRow(land) { detail(land.id) }; Spacer(Modifier.height(13.dp)) }
-            if (filtered.isEmpty()) EmptyContent(add)
         }
     }
 }
@@ -686,7 +536,7 @@ fun DateField(label: String, value: String, onChange: (String)->Unit) {
     OutlinedButton(onClick={
         val initial=runCatching { LocalDate.parse(value,format) }.getOrDefault(LocalDate.now())
         DatePickerDialog(context,{_,y,m,d -> onChange(LocalDate.of(y,m+1,d).format(format)) },initial.year,initial.monthValue-1,initial.dayOfMonth).show()
-    },modifier=Modifier.fillMaxWidth().padding(bottom=17.dp).height(54.dp),shape=RoundedCornerShape(12.dp),border=androidx.compose.foundation.BorderStroke(1.dp,Line),colors=ButtonDefaults.outlinedButtonColors(containerColor=Color.White)) {
+    },modifier=Modifier.fillMaxWidth().padding(bottom=17.dp).height(54.dp),shape=RoundedCornerShape(12.dp),border=androidx.compose.foundation.BorderStroke(1.dp,Line),colors=ButtonDefaults.outlinedButtonColors(containerColor=FarmColors.surface)) {
         Text(value.ifBlank { "Chọn ngày" },Modifier.weight(1f),color=if(value.isBlank()) Muted else Ink);Icon(Icons.Outlined.CalendarMonth,null,Modifier.size(20.dp))
     }
 }
@@ -748,7 +598,7 @@ fun ChooseField(label: String, options: List<String>, value: String, choose: (St
     Text(label,fontSize=13.sp,fontWeight=FontWeight.Medium,modifier=Modifier.padding(bottom=8.dp))
     Box {
         OutlinedButton(onClick={expanded=true},modifier=Modifier.fillMaxWidth().padding(bottom=17.dp).heightIn(min=52.dp),shape=RoundedCornerShape(12.dp),
-            border=androidx.compose.foundation.BorderStroke(1.dp,Line),colors=ButtonDefaults.outlinedButtonColors(containerColor=Color.White)) {
+            border=androidx.compose.foundation.BorderStroke(1.dp,Line),colors=ButtonDefaults.outlinedButtonColors(containerColor=FarmColors.surface)) {
             Text(value.ifBlank { "Chọn" },Modifier.weight(1f),color=Ink);Icon(Icons.Outlined.ExpandMore,null)
         }
         DropdownMenu(expanded,{expanded=false}) { options.forEach { item -> DropdownMenuItem(text={Text(item)},onClick={choose(item);expanded=false}) } }

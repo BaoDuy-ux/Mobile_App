@@ -4,8 +4,6 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.agriculture_management.core.Outcome
-import com.example.agriculture_management.data.local.FarmOperationsRepository
-import com.example.agriculture_management.data.local.FarmRecordStatus
 import com.example.agriculture_management.data.local.database.FarmDatabase
 import com.example.agriculture_management.domain.model.CreatePlanting
 import com.example.agriculture_management.platform.clock.AppClock
@@ -263,7 +261,7 @@ class FarmOperationsRepositoryTest {
 
         val backupJson = opsRepository.exportFullBackupJson()
         val parsed = JSONObject(backupJson)
-        assertEquals(4, parsed.getInt("version"))
+        assertEquals(FarmBackupManager.SUPPORTED_SCHEMA_VERSION, parsed.getInt("version"))
         assertEquals(1, parsed.getJSONArray("activities").length())
         assertEquals(1, parsed.getJSONArray("expenses").length())
         assertEquals(1, parsed.getJSONArray("reminders").length())
@@ -313,5 +311,187 @@ class FarmOperationsRepositoryTest {
         assertTrue(opsRepository.restoreFromBackupJson("{not-valid-json").isRejected())
     }
 
+    @Test
+    fun backupExport_includesChecksumAndRestoresFieldSurveysIntoFreshDatabase() = runTest {
+        opsRepository.recordCareActivity(plantingId, "WATER", "Tưới nhỏ giọt", "Buổi sáng", irrigationMinutes = 35)
+        opsRepository.recordHarvest(farmId, plantingId, cropId, 30, "Lứa 1")
+        opsRepository.recordSaleFifo(farmId, cropName, 12, 240_000L, "Chị Mai")
+        opsRepository.recordExpense(farmId, plantingId, "Vật tư", "Phân bón", 90_000L)
+        opsRepository.createReminder(farmId, plantingId, "Kiểm tra sâu", fakeNow + 43_200_000L)
+        val surveys = FieldSurveyRepository(database, fakeClock)
+        val scores = listOf(90, null, 80, null, null, null, null, null, null)
+        assertTrue(surveys.record(farmId, plotId, List(9) { 102 }, "", null) is Outcome.Rejected)
+        assertTrue(surveys.record("other-farm", plotId, scores, "", null) is Outcome.Rejected)
+        val moisture = listOf(26.7, null, 36.0, null, null, null, null, null, null)
+        assertTrue(surveys.record(farmId, plotId, scores, "Khảo sát sáng", 100L, moisture) is Outcome.Ok)
+
+        val exportedJson = opsRepository.exportFullBackupJson()
+        val parsed = JSONObject(exportedJson)
+        assertEquals(FarmBackupManager.SUPPORTED_SCHEMA_VERSION, parsed.getInt("schemaVersion"))
+        assertEquals(FarmBackupManager.CHECKSUM_ALGORITHM, parsed.getString("checksumAlgorithm"))
+        val checksum = parsed.getString("checksum")
+        assertEquals(64, checksum.length)
+        assertEquals(checksum, FarmBackupManager.computeTablesChecksum(parsed))
+
+        // Restore into a fresh database to verify that parent plots exist before survey rows.
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val freshDb = Room.inMemoryDatabaseBuilder(context, FarmDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val freshOps = FarmOperationsRepository(freshDb, fakeClock)
+            assertTrue(freshOps.restoreFromBackupJson(exportedJson) is Outcome.Ok)
+
+            val summary = freshOps.observeReportSummary(farmId).first()
+            assertEquals(240_000L, summary.totalRevenueVnd)
+            assertEquals(90_000L, summary.totalExpenseVnd)
+            assertEquals(30_000L, summary.totalHarvestGrams)
+            assertEquals(18, freshOps.observeInventory(farmId).first().first { it.cropId == cropId }.totalKg)
+            assertEquals(1, freshOps.observeReminders(farmId).first().size)
+            val survey = FieldSurveyRepository(freshDb, fakeClock).observe(farmId).first().single()
+            assertEquals(scores, survey.scores())
+            assertEquals(85, survey.health())
+            assertEquals(100L, survey.estimatedKg)
+            assertEquals(moisture, survey.moisture())
+            val watering = freshOps.observeActivities(farmId).first().single { it.type == "WATER" }
+            assertEquals(35, watering.irrigationMinutes)
+            FieldSurveyRepository(freshDb, fakeClock).delete("other-farm", survey.id)
+            assertEquals(1, freshDb.fieldSurveyDao().listAll().size)
+            FieldSurveyRepository(freshDb, fakeClock).delete(farmId, survey.id)
+            assertTrue(freshDb.fieldSurveyDao().listAll().isEmpty())
+        } finally {
+            freshDb.close()
+        }
+    }
+
+    @Test
+    fun taskMovesRemainDueAndSnoozePreservesStatus() = runTest {
+        val result = opsRepository.createReminder(farmId, plantingId, "Tưới nước", fakeNow)
+        val task = (result as Outcome.Ok).value
+        assertTrue(opsRepository.moveTask("other-farm", task.id, FarmRecordStatus.IN_PROGRESS) is Outcome.Rejected)
+        assertTrue(opsRepository.moveTask(farmId, task.id, FarmRecordStatus.IN_PROGRESS) is Outcome.Ok)
+        assertEquals(task.id, database.reminderDao().findDueReminders(fakeNow).single().id)
+        assertTrue(opsRepository.postponeTask(farmId, task.id) is Outcome.Ok)
+        val moved = database.reminderDao().findById(task.id)
+        assertEquals(FarmRecordStatus.IN_PROGRESS, moved?.status)
+        assertEquals(fakeNow + 3_600_000L, moved?.dueAt)
+        assertTrue(database.reminderDao().findDueReminders(fakeNow).isEmpty())
+        assertTrue(opsRepository.moveTask(farmId, task.id, FarmRecordStatus.DONE) is Outcome.Ok)
+        assertTrue(opsRepository.postponeTask(farmId, task.id) is Outcome.Rejected)
+    }
+
+    @Test
+    fun backupRestore_rejectsTamperedChecksumUnsupportedVersionAndEmptyPayload() = runTest {
+        opsRepository.recordExpense(farmId, plantingId, "Vật tư", "Chi gốc", 50_000L)
+        val validJson = opsRepository.exportFullBackupJson()
+
+        // Tamper with an expense amount without updating checksum -> must reject
+        val tampered = JSONObject(validJson)
+        tampered.getJSONArray("expenses").getJSONObject(0).put("amountVnd", 999_999L)
+        assertTrue(opsRepository.restoreFromBackupJson(tampered.toString()).isRejected())
+
+        // Unsupported future schemaVersion -> must reject
+        val futureSchema = JSONObject(validJson).put("schemaVersion", 99)
+        assertTrue(opsRepository.restoreFromBackupJson(futureSchema.toString()).isRejected())
+
+        // Arbitrary JSON without any backup tables -> must reject
+        assertTrue(opsRepository.restoreFromBackupJson("""{"hello":"world"}""").isRejected())
+    }
+
+    @Test
+    fun adjustStockAndVoidOperations_keepInventoryAndFinanceConsistent() = runTest {
+        // Opening stock via adjustStockToKg
+        assertTrue(opsRepository.adjustStockToKg(farmId, cropId, -1, "Âm").isRejected())
+        assertTrue(opsRepository.adjustStockToKg(farmId, cropId, 20, "Tồn đầu kỳ").isOk())
+        assertEquals(20, opsRepository.observeInventory(farmId).first().first { it.cropId == cropId }.totalKg)
+
+        // Adjust down by 5kg -> ADJUST_OUT
+        assertTrue(opsRepository.adjustStockToKg(farmId, cropId, 15, "Hao hụt").isOk())
+        assertEquals(15, opsRepository.observeInventory(farmId).first().first { it.cropId == cropId }.totalKg)
+
+        // Sell 10kg then void sale -> stock returns to 15kg, second void rejected
+        val sale = (opsRepository.recordSaleFifo(farmId, cropName, 10, 200_000L) as Outcome.Ok).value
+        assertEquals(5, opsRepository.observeInventory(farmId).first().first { it.cropId == cropId }.totalKg)
+        assertTrue(opsRepository.voidSaleAndRestoreStock(sale.id).isOk())
+        assertTrue(opsRepository.voidSaleAndRestoreStock(sale.id).isRejected())
+        assertEquals(15, opsRepository.observeInventory(farmId).first().first { it.cropId == cropId }.totalKg)
+
+        // Void expense excludes it from totalExpenseVnd
+        val exp = (opsRepository.recordExpense(farmId, plantingId, "Vật tư", "Mua nhầm", 75_000L) as Outcome.Ok).value
+        assertEquals(75_000L, opsRepository.observeReportSummary(farmId).first().totalExpenseVnd)
+        assertTrue(opsRepository.voidExpense(exp.id).isOk())
+        assertTrue(opsRepository.voidExpense(exp.id).isRejected())
+        assertEquals(0L, opsRepository.observeReportSummary(farmId).first().totalExpenseVnd)
+    }
+
+    @Test
+    fun recordHarvestAndCare_persistsCustomDatesAndPhotoUrisThroughBackupV5() = runTest {
+        val customPastEpoch = 1_758_000_000_000L
+        val carePhoto = "file:///data/user/0/test/files/activity_images/care_1.jpg"
+        val harvestPhoto = "file:///data/user/0/test/files/activity_images/harvest_1.jpg"
+
+        val care = (opsRepository.recordCareActivity(
+            plantingId = plantingId,
+            type = "WATER",
+            title = "Tưới rau buổi sáng",
+            note = "Đất đủ ẩm",
+            performedAt = customPastEpoch,
+            photoUri = carePhoto
+        ) as Outcome.Ok).value
+        assertEquals(customPastEpoch, care.performedAt)
+        assertEquals(carePhoto, care.photoUri)
+
+        val harvest = (opsRepository.recordHarvest(
+            farmId = farmId,
+            plantingId = plantingId,
+            cropId = cropId,
+            quantityKg = 15,
+            note = "Rau cải phát triển tốt",
+            harvestedAt = customPastEpoch + 3_600_000L,
+            photoUri = harvestPhoto
+        ) as Outcome.Ok).value
+        assertEquals(customPastEpoch + 3_600_000L, harvest.harvestedAt)
+        assertEquals(harvestPhoto, harvest.photoUri)
+
+        val sale = (opsRepository.recordSaleFifo(
+            farmId = farmId,
+            cropName = cropName,
+            quantityKg = 5,
+            totalAmountVnd = 100_000L,
+            customerName = "Chị Lan",
+            soldAt = customPastEpoch + 7_200_000L
+        ) as Outcome.Ok).value
+        assertEquals(customPastEpoch + 7_200_000L, sale.soldAt)
+
+        val exp = (opsRepository.recordExpense(
+            farmId = farmId,
+            plantingId = plantingId,
+            category = "Phân bón",
+            description = "Mua phân hữu cơ",
+            amountVnd = 50_000L,
+            paidAt = customPastEpoch + 10_800_000L
+        ) as Outcome.Ok).value
+        assertEquals(customPastEpoch + 10_800_000L, exp.paidAt)
+
+        val observedCare = opsRepository.observeActivities(farmId).first().first { it.id == care.id }
+        assertEquals(carePhoto, observedCare.photoUri)
+        val observedHarvest = opsRepository.observeHarvests(farmId).first().first { it.id == harvest.id }
+        assertEquals(harvestPhoto, observedHarvest.photoUri)
+
+        val backupJson = opsRepository.exportFullBackupJson()
+        val freshDb = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), FarmDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val freshOps = FarmOperationsRepository(freshDb, fakeClock)
+            assertTrue(freshOps.restoreFromBackupJson(backupJson).isOk())
+            assertEquals(carePhoto, freshOps.observeActivities(farmId).first().first { it.id == care.id }.photoUri)
+            assertEquals(harvestPhoto, freshOps.observeHarvests(farmId).first().first { it.id == harvest.id }.photoUri)
+        } finally {
+            freshDb.close()
+        }
+    }
+
+    private fun Outcome<*>.isOk(): Boolean = this is Outcome.Ok
     private fun Outcome<*>.isRejected(): Boolean = this is Outcome.Rejected
 }

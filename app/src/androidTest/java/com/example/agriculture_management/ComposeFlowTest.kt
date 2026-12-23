@@ -35,7 +35,7 @@ class ComposeFlowTest {
         compose.setContent { GreenFarmApp(state) }
         compose.onNodeWithText("Bắt đầu").performClick()
         compose.onNodeWithText("Bỏ qua").performClick()
-        compose.onNodeWithText("Đăng nhập", useUnmergedTree = true).assertIsDisplayed()
+        compose.onAllNodesWithText("Đăng nhập").onFirst().assertIsDisplayed()
         compose.onNodeWithText("Chưa có tài khoản? Đăng ký ngay").assertIsDisplayed()
     }
 
@@ -53,8 +53,8 @@ class ComposeFlowTest {
     @Test fun saleCannotExceedAvailableStock() {
         var saved=false
         compose.setContent { FarmTheme { RecordScreen(1,state,{},saved={saved=true}) } }
-        compose.onNodeWithText("Nhập số lượng").performTextInput("100")
-        compose.onNodeWithText("Lưu hoạt động").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Sản lượng (kg)").performScrollTo().performTextInput("100")
+        compose.onNodeWithText("Lưu nhật ký").performScrollTo().performClick()
         compose.onNodeWithText("Kho chỉ còn 35 kg Rau cải.").assertExists()
         compose.runOnIdle { assertFalse(saved);assertEquals(35,state.products.first().quantity) }
     }

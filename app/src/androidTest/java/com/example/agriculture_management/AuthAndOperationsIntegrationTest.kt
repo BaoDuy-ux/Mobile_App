@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.agriculture_management.core.Outcome
-import com.example.agriculture_management.data.local.FarmOperationsRepository
+import com.example.agriculture_management.data.repository.FarmOperationsRepository
 import com.example.agriculture_management.data.local.database.FarmDatabase
 import com.example.agriculture_management.data.repository.AuthRepository
 import com.example.agriculture_management.data.repository.AuthSessionStore

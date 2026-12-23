@@ -5,8 +5,8 @@ import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.agriculture_management.core.Outcome
-import com.example.agriculture_management.data.local.FarmOperationsRepository
-import com.example.agriculture_management.data.local.FarmRecordStatus
+import com.example.agriculture_management.data.repository.FarmOperationsRepository
+import com.example.agriculture_management.data.repository.FarmRecordStatus
 import com.example.agriculture_management.data.local.database.FarmDatabase
 import com.example.agriculture_management.data.repository.LandPlotRepository
 import com.example.agriculture_management.data.repository.PlantingRepository
@@ -84,6 +84,23 @@ class FarmOperationsInstrumentedTest {
         assertEquals(FarmRecordStatus.DONE, doneReminder.status)
 
         val backupJson = opsRepository.exportFullBackupJson()
-        assertTrue(opsRepository.restoreFromBackupJson(backupJson) is Outcome.Ok)
+        assertTrue(backupJson.contains("\"checksum\""))
+
+        // Restore into a completely fresh SQLite database to verify 13-table FK order on Android SQLite
+        val restoredDb = Room.inMemoryDatabaseBuilder(context, FarmDatabase::class.java).build()
+        try {
+            val restoredOps = FarmOperationsRepository(restoredDb, clock)
+            assertTrue(restoredOps.restoreFromBackupJson(backupJson) is Outcome.Ok)
+            val restoredSummary = restoredOps.observeReportSummary(farmId).first()
+            assertEquals(300_000L, restoredSummary.totalRevenueVnd)
+            assertEquals(120_000L, restoredSummary.totalExpenseVnd)
+            assertEquals(30_000L, restoredSummary.totalHarvestGrams)
+
+            // Tampered checksum must be rejected
+            val tampered = backupJson.replace("Chợ đầu mối", "Khách bị sửa")
+            assertTrue(restoredOps.restoreFromBackupJson(tampered) is Outcome.Rejected)
+        } finally {
+            restoredDb.close()
+        }
     }
 }

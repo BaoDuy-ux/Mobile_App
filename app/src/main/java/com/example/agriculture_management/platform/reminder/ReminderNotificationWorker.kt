@@ -129,5 +129,9 @@ class ReminderNotificationWorker(
                 workRequest
             )
         }
+
+        fun cancelPeriodicChecks(context: Context) {
+            WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+        }
     }
 }
