@@ -5,7 +5,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,17 +24,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,7 +57,8 @@ import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
 
-private val activityColors = listOf(Forest, Coral, Violet, Color(0xFF63A28A), Color(0xFF5C9EA0))
+private val activityColors: List<Color>
+    @Composable get() = listOf(Forest, Coral, Violet, Color(0xFF63A28A), Color(0xFF5C9EA0))
 private val activityIcons = listOf(
     Icons.Outlined.Eco,
     Icons.Outlined.ShoppingCart,
@@ -240,7 +239,7 @@ fun QuickActionScreen(back: () -> Unit, go: (Screen) -> Unit, record: (Int) -> U
             Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 indices.forEach { index ->
                     Column(
-                        Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(Color.White)
+                        Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(FarmColors.surface)
                             .clickable { record(index) }.padding(vertical = 30.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -444,7 +443,11 @@ fun RecordScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val opsState = operationsViewModel?.uiState?.collectAsState()?.value
-    val availableLands = lands.ifEmpty { state.lands }
+    val activePlantings = plantings.filter { it.status == "ACTIVE" }
+    val activePlotIds = activePlantings.map { it.plotId }.toSet()
+    val availableLands = lands.ifEmpty { state.lands }.sortedWith(
+        compareByDescending<Land> { it.id in activePlotIds }.thenByDescending { it.area }
+    )
     val availableCrops = remember(crops, opsState?.inventory) {
         if (crops.isNotEmpty()) crops
         else if (operationsViewModel == null) cropNames.map { CropOption(it, "preview", it) }
@@ -452,7 +455,8 @@ fun RecordScreen(
     }
 
     var activeKind by rememberSaveable(kind) { mutableIntStateOf(kind.coerceIn(0, 3)) }
-    var land by rememberSaveable { mutableStateOf(availableLands.firstOrNull()?.name ?: "") }
+    var selectedPlotId by rememberSaveable { mutableStateOf(availableLands.firstOrNull()?.id.orEmpty()) }
+    val land = availableLands.firstOrNull { it.id == selectedPlotId }?.name.orEmpty()
     var crop by rememberSaveable { mutableStateOf(availableCrops.firstOrNull()?.name ?: "") }
     var title by rememberSaveable { mutableStateOf("") }
     var amount by rememberSaveable { mutableStateOf("") }
@@ -507,8 +511,8 @@ fun RecordScreen(
         }
     }
 
-    LaunchedEffect(availableLands.map { it.name }) {
-        if (availableLands.none { it.name == land }) land = availableLands.firstOrNull()?.name.orEmpty()
+    LaunchedEffect(availableLands.map { it.id }) {
+        if (availableLands.none { it.id == selectedPlotId }) selectedPlotId = availableLands.firstOrNull()?.id.orEmpty()
     }
     LaunchedEffect(availableCrops.map { it.name }) {
         if (availableCrops.none { it.name == crop }) crop = availableCrops.firstOrNull()?.name.orEmpty()
@@ -536,272 +540,146 @@ fun RecordScreen(
         2 to Coral
     )
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 12.dp)
-    ) {
-        // Header with Back Arrow, Title/Subtitle & Leaf Illustration
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(Modifier.weight(1f)) {
-                IconButton(onClick = back, modifier = Modifier.offset(x = (-12).dp)) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Quay lại", tint = Ink)
+    val recordContext = LocalContext.current
+    val harvestCrops = if (activeKind == 0 && operationsViewModel != null) {
+        val cropIds = activePlantings.filter { it.plotId == selectedPlotId }.map { it.cropId }.toSet()
+        availableCrops.filter { it.id in cropIds }
+    } else availableCrops
+    LaunchedEffect(activeKind, selectedPlotId, harvestCrops) {
+        if (harvestCrops.none { it.name == crop }) crop = harvestCrops.firstOrNull()?.name.orEmpty()
+    }
+
+    ReferencePage {
+        Box(Modifier.fillMaxWidth().heightIn(min = 86.dp)) {
+            if (FarmColors.dark) {
+                Icon(Icons.Outlined.Spa, null, Modifier.align(Alignment.CenterEnd).padding(end = 9.dp).size(51.dp), tint = FarmColors.accent)
+            } else ReferenceArt(com.example.agriculture_management.R.drawable.reference_seedling, Modifier.align(Alignment.CenterEnd).size(94.dp, 84.dp))
+            Column(Modifier.padding(end = 77.dp)) {
+                Box(Modifier.size(36.dp).clip(CircleShape).clickable(onClick = back), contentAlignment = Alignment.CenterStart) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Quay lại", tint = ReferenceText, modifier = Modifier.size(20.dp))
                 }
-                Text("Thêm nhật ký", style = MaterialTheme.typography.headlineSmall, color = Ink)
-                Text("Ghi lại hoạt động sản xuất của bạn", fontSize = 12.sp, color = Muted)
-            }
-            Box(
-                Modifier
-                    .padding(top = 12.dp)
-                    .size(58.dp)
-                    .clip(CircleShape)
-                    .background(Pale.copy(alpha = 0.7f)),
-                contentAlignment = Alignment.Center
-            ) {
-                LeafMark(Modifier.size(40.dp))
+                Box(Modifier.padding(start = 13.dp)) {
+                    ReferenceTitle("Thêm nhật ký", "Ghi lại hoạt động sản xuất của bạn")
+                }
             }
         }
-
-        Spacer(Modifier.height(16.dp))
-
-        // 4 Category Selector Cards
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             categoryTabs.forEach { (tabKind, label, icon) ->
-                val isSelected = activeKind == tabKind
-                val iconTint = if (isSelected) Color.White else (categoryColors[tabKind] ?: Forest)
+                val selected = activeKind == tabKind
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(if (isSelected) Forest else Color.White)
-                        .clickable {
-                            activeKind = tabKind
-                            error = ""
-                        }
-                        .padding(vertical = 13.dp, horizontal = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    Modifier.weight(1f).height(73.dp).clip(RoundedCornerShape(15.dp))
+                        .background(if (selected) FarmColors.action else FarmColors.surface)
+                        .clickable { activeKind = tabKind; error = "" },
+                    verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(icon, label, tint = iconTint, modifier = Modifier.size(22.dp))
-                    Text(
-                        label,
-                        fontSize = 11.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isSelected) Color.White else Ink,
-                        maxLines = 1
-                    )
+                    Icon(icon, null, Modifier.size(23.dp), tint = if (selected && tabKind == 0) Color(0xFFD8ED89) else if (selected) Color.White else categoryColors.getValue(tabKind))
+                    Text(label, color = if (selected) Color.White else ReferenceText, fontSize = 11.sp, maxLines = 1)
                 }
             }
         }
 
-        Spacer(Modifier.height(18.dp))
-
-        // Section: Thông tin chung
-        Text("Thông tin chung", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Ink, modifier = Modifier.padding(bottom = 10.dp))
-
-        FarmCard {
-            DateField("Ngày thực hiện", date) { date = it; error = "" }
-
-            if (activeKind != 1) {
-                ChooseField("Thửa đất", availableLands.map { it.name }, land) { land = it; error = "" }
-            } else if (availableLands.isNotEmpty()) {
-                ChooseField("Thửa đất tham chiếu (tùy chọn)", availableLands.map { it.name }, land) { land = it; error = "" }
-            }
-
-            if (activeKind < 2) {
-                if (availableCrops.isEmpty()) {
-                    Text("Chưa có loại cây trồng nào. Vui lòng thêm cây trồng trước.", color = Coral, fontSize = 12.sp)
-                } else {
-                    ChooseField("Loại cây trồng", availableCrops.map { it.name }, crop) { crop = it; error = "" }
-                    val chosenCrop = availableCrops.firstOrNull { it.name == crop }
-                    if (chosenCrop != null) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            CropThumbnail(chosenCrop.name, chosenCrop.photoUri, Modifier.size(34.dp))
-                            Column {
-                                Text(chosenCrop.name, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                if (activeKind == 1) {
-                                    Text("Tồn kho hiện có: $selectedCropStockKg kg", fontSize = 11.sp, color = Forest)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        HorizontalDivider(color = ReferenceLine)
+        Text("Thông tin chung", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = ReferenceText)
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            ReferenceFormRow("Ngày thực hiện", date, Icons.Outlined.CalendarToday, click = {
+                val initial = runCatching { LocalDate.parse(date, viDateFormatter) }.getOrDefault(LocalDate.now())
+                android.app.DatePickerDialog(recordContext, { _, y, m, d ->
+                    date = LocalDate.of(y, m + 1, d).format(viDateFormatter)
+                    error = ""
+                }, initial.year, initial.monthValue - 1, initial.dayOfMonth).show()
+            })
+            if (activeKind != 1) ReferenceFormRow(
+                "Thửa đất", land.ifBlank { "Chọn thửa đất" }, Icons.Outlined.LocationOn,
+                choices = availableLands.map { it.id to it.name }, onChoice = { selectedPlotId = it; error = "" }
+            )
+            if (activeKind < 2) ReferenceFormRow(
+                "Loại cây trồng", crop.ifBlank { "Chọn loại cây" }, Icons.Outlined.Eco,
+                choices = harvestCrops.map { it.name to it.name }, onChoice = { crop = it; error = "" }
+            )
         }
-
-        Spacer(Modifier.height(14.dp))
-
-        // Dynamic Section per Category
+        if (activeKind == 0 && operationsViewModel != null && harvestCrops.isEmpty()) {
+            Text("Chọn thửa đất có vụ đang trồng để ghi thu hoạch.", color = ReferenceMuted, fontSize = 11.sp)
+        }
         Text(
             when (activeKind) {
                 0 -> "Số lượng thu hoạch"
                 1 -> "Thông tin bán hàng"
                 2 -> "Chi tiết chi phí"
                 else -> "Chi tiết chăm sóc"
-            },
-            fontWeight = FontWeight.Bold,
-            fontSize = 14.sp,
-            color = Ink,
-            modifier = Modifier.padding(bottom = 10.dp)
+            }, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = ReferenceText
         )
 
-        FarmCard {
-            if (activeKind == 2) {
-                ChooseField("Hạng mục chi phí", listOf("Vật tư", "Phân bón", "Hạt giống", "Nhân công", "Khác"), expenseCategory) {
-                    expenseCategory = it
-                }
-            }
-            if (activeKind == 3) {
-                ChooseField("Loại công việc", careCategoryOptions, careCategory) {
-                    careCategory = it
-                    if (title.isBlank()) title = it
-                }
-            }
-            if (activeKind >= 2) {
-                Field(
-                    "Nội dung *",
-                    title,
-                    { title = it; error = "" },
-                    if (activeKind == 2) "Ví dụ: Mua phân hữu cơ" else "Ví dụ: Tưới nước buổi sáng"
-                )
-            }
-            if (activeKind < 3) {
-                Field(
-                    if (activeKind == 2) "Số tiền (VNĐ) *" else "Sản lượng (kg) *",
-                    amount,
-                    { amount = it; error = "" },
-                    "Nhập số lượng",
-                    keyboardType = KeyboardType.Number,
-                    trailing = {
-                        Text(
-                            if (activeKind == 2) "đ" else "kg",
-                            color = Muted,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(end = 10.dp)
-                        )
-                    }
-                )
-            }
-            if (activeKind == 1) {
-                Field(
-                    "Tổng tiền bán (VNĐ) *",
-                    saleTotalVnd,
-                    { saleTotalVnd = it; error = "" },
-                    "Ví dụ: 350000",
-                    keyboardType = KeyboardType.Number,
-                    trailing = { Text("đ", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(end = 10.dp)) }
-                )
-                Field(
-                    "Khách hàng (tùy chọn)",
-                    customerName,
-                    { customerName = it },
-                    "Mặc định: Khách lẻ"
-                )
-            }
-        }
-
-        // Optional Photo Attachment Section (for Harvest & Care logs)
-        if (activeKind == 0 || activeKind == 3) {
-            Spacer(Modifier.height(14.dp))
-            Text("Hình ảnh (tùy chọn)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Ink, modifier = Modifier.padding(bottom = 10.dp))
-            FarmCard {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (photoUri.isNotBlank()) {
-                        Box(Modifier.size(82.dp).clip(RoundedCornerShape(14.dp)).background(Pale)) {
-                            UriPhoto(photoUri, "Ảnh hoạt động", Modifier.fillMaxSize()) {
-                                Icon(Icons.Outlined.Image, null, tint = Forest)
-                            }
-                            Box(
-                                Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(4.dp)
-                                    .size(22.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xCC1E261D))
-                                    .clickable { photoUri = "" },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Outlined.Close, "Xóa ảnh", tint = Color.White, modifier = Modifier.size(14.dp))
-                            }
-                        }
-                    }
-                    Column(
-                        modifier = Modifier
-                            .size(82.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .border(1.dp, Line, RoundedCornerShape(14.dp))
-                            .background(Cream)
-                            .clickable(enabled = !processingImage && !saving) { showPhotoSourceDialog = true },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        if (processingImage) {
-                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Forest)
-                        } else {
-                            Icon(Icons.Outlined.CameraAlt, "Thêm ảnh", tint = Muted, modifier = Modifier.size(22.dp))
-                            Spacer(Modifier.height(4.dp))
-                            Text("Thêm ảnh", fontSize = 11.sp, color = Ink, fontWeight = FontWeight.Medium)
-                        }
-                    }
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(82.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Pale.copy(alpha = 0.55f))
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(Icons.Outlined.AutoAwesome, null, tint = Forest, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "Ghi lại hình ảnh giúp bạn quản lý tốt hơn",
-                            fontSize = 11.sp,
-                            lineHeight = 14.sp,
-                            color = Ink
-                        )
-                    }
-                }
-            }
-        }
-
-        // Note Section with 0/200 character counter
-        Spacer(Modifier.height(14.dp))
-        Text("Ghi chú", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Ink, modifier = Modifier.padding(bottom = 10.dp))
-        OutlinedTextField(
-            value = note,
-            onValueChange = { if (it.length <= 200) note = it },
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("Ví dụ: Rau cải phát triển tốt, chất lượng đẹp...", color = Muted, fontSize = 13.sp) },
-            minLines = 3,
-            maxLines = 4,
-            supportingText = {
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                    Text("${note.length}/200", fontSize = 11.sp, color = Muted)
-                }
-            },
-            shape = RoundedCornerShape(14.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                unfocusedBorderColor = Line,
-                focusedBorderColor = Forest,
-                unfocusedContainerColor = Color.White,
-                focusedContainerColor = Color.White
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (activeKind == 2) ReferenceFormRow("Hạng mục", expenseCategory, Icons.Outlined.Category,
+                choices = listOf("Vật tư", "Phân bón", "Hạt giống", "Nhân công", "Khác").map { it to it }, onChoice = { expenseCategory = it })
+            if (activeKind == 3) ReferenceFormRow("Công việc", careCategory, Icons.Outlined.Description,
+                choices = careCategoryOptions.map { it to it }, onChoice = { careCategory = it; if (title.isBlank()) title = it })
+            if (activeKind >= 2) ReferenceEntry("Nội dung", title, { title = it; error = "" }, Icons.Outlined.Edit)
+            if (activeKind < 3) ReferenceEntry(
+                if (activeKind == 2) "Số tiền (VNĐ)" else "Sản lượng (kg)", amount,
+                { amount = it.filter(Char::isDigit); error = "" },
+                if (activeKind == 2) Icons.Outlined.AccountBalanceWallet else Icons.Outlined.Scale,
+                if (activeKind == 2) "đ" else "kg", numeric = true
             )
-        )
+            if (activeKind == 1) {
+                Text("Tồn kho: $selectedCropStockKg kg", color = ReferenceGreen, fontSize = 12.sp)
+                ReferenceEntry("Tổng tiền bán (VNĐ)", saleTotalVnd, { saleTotalVnd = it.filter(Char::isDigit); error = "" }, Icons.Outlined.Paid, "đ", numeric = true)
+                ReferenceEntry("Khách hàng (tùy chọn)", customerName, { customerName = it }, Icons.Outlined.Person)
+            }
+        }
+
+        if (activeKind == 0 || activeKind == 3) {
+            Text("Hình ảnh (tùy chọn)", color = ReferenceText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (photoUri.isNotBlank()) {
+                    Box(Modifier.weight(1f).height(89.dp).clip(RoundedCornerShape(12.dp)).background(Pale)) {
+                        UriPhoto(photoUri, "Ảnh hoạt động", Modifier.fillMaxSize()) {
+                            Icon(Icons.Outlined.Image, null, Modifier.align(Alignment.Center))
+                        }
+                        IconButton(onClick = { photoUri = "" }, modifier = Modifier.align(Alignment.TopEnd).padding(3.dp).size(28.dp).clip(CircleShape).background(Color(0xCC1E261D))) {
+                            Icon(Icons.Outlined.Close, "Xóa ảnh", Modifier.size(16.dp), tint = Color.White)
+                        }
+                    }
+                }
+                Column(
+                    Modifier.weight(1f).height(89.dp).clip(RoundedCornerShape(12.dp)).background(FarmColors.surface)
+                        .border(1.dp, ReferenceLine, RoundedCornerShape(12.dp))
+                        .clickable(enabled = !processingImage && !saving) { showPhotoSourceDialog = true },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
+                ) {
+                    if (processingImage) CircularProgressIndicator(Modifier.size(20.dp), color = ReferenceGreen, strokeWidth = 2.dp)
+                    else {
+                        Icon(Icons.Outlined.CameraAlt, null, Modifier.size(22.dp), tint = ReferenceMuted)
+                        Text("Thêm ảnh", fontSize = 11.sp, color = ReferenceText)
+                    }
+                }
+                Column(
+                    Modifier.weight(1f).heightIn(min = 89.dp).clip(RoundedCornerShape(12.dp)).background(FarmColors.soft).padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
+                ) {
+                    Icon(Icons.Outlined.WbSunny, null, Modifier.size(19.dp), tint = ReferenceGreen)
+                    Text("Ghi lại hình ảnh giúp bạn quản lý tốt hơn", fontSize = 10.sp, lineHeight = 13.sp, color = ReferenceMuted)
+                }
+            }
+        }
+        Text("Ghi chú", color = ReferenceText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(FarmColors.surface)
+                .border(1.dp, ReferenceLine, RoundedCornerShape(12.dp)).padding(horizontal = 11.dp, vertical = 8.dp)
+        ) {
+            BasicTextField(
+                value = note, onValueChange = { if (it.length <= 200) note = it },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp),
+                textStyle = androidx.compose.ui.text.TextStyle(color = ReferenceText, fontSize = 12.sp),
+                cursorBrush = SolidColor(ReferenceGreen),
+                decorationBox = { field ->
+                    Box { if (note.isBlank()) Text("Nhập ghi chú", color = ReferenceMuted, fontSize = 12.sp); field() }
+                }
+            )
+            Text("${note.length}/200", Modifier.align(Alignment.End), fontSize = 10.sp, color = ReferenceMuted)
+        }
 
         if (error.isNotBlank()) {
             Text(error, color = Coral, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
@@ -832,12 +710,11 @@ fun RecordScreen(
                     else -> {
                         val finalNote = note.trim().ifBlank { "$land • $date" }
                         if (operationsViewModel != null) {
-                            val selectedPlotId = availableLands.firstOrNull { it.name == land }?.id
                             val matchedCropId = availableCrops.firstOrNull { it.name == crop }?.id
-                            val matchedPlantingByCrop = plantings.firstOrNull {
-                                it.plotId == selectedPlotId && (matchedCropId == null || it.cropId == matchedCropId || it.cropName == crop)
+                            val matchedPlantingByCrop = activePlantings.firstOrNull {
+                                it.plotId == selectedPlotId && it.cropId == matchedCropId
                             }
-                            val anyPlantingOnPlot = plantings.firstOrNull { it.plotId == selectedPlotId }
+                            val anyPlantingOnPlot = activePlantings.firstOrNull { it.plotId == selectedPlotId }
 
                             when (activeKind) {
                                 0 -> {
@@ -918,9 +795,10 @@ fun RecordScreen(
                     }
                 }
             },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Forest, contentColor = Color.White)
+            modifier = Modifier.fillMaxWidth().heightIn(min = 49.dp),
+            shape = CircleShape,
+            enabled = !saving && !processingImage,
+            colors = ButtonDefaults.buttonColors(containerColor = FarmColors.action, contentColor = Color.White)
         ) {
             Icon(Icons.Outlined.Description, null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
@@ -957,579 +835,218 @@ fun RecordScreen(
 }
 
 @Composable
-fun ReportScreen(back: () -> Unit, operationsViewModel: FarmOperationsViewModel? = null) {
-    val opsState = operationsViewModel?.uiState?.collectAsState()?.value
-    val vndFormatter = remember { NumberFormat.getIntegerInstance(Locale.forLanguageTag("vi-VN")) }
-    var tab by rememberSaveable { mutableIntStateOf(0) }
-    var showPeriodMenu by remember { mutableStateOf(false) }
-
-    val availablePeriods = remember(opsState) {
-        val currentMonth = LocalDate.now().format(viMonthFormatter)
-        val months = buildSet {
-            add(currentMonth)
-            opsState?.harvests?.forEach { add(formatEpochMonth(it.harvestedAt)) }
-            opsState?.sales?.filter { it.status == FarmRecordStatus.POSTED }?.forEach { add(formatEpochMonth(it.soldAt)) }
-            opsState?.expenses?.filter { it.status == FarmRecordStatus.POSTED }?.forEach { add(formatEpochMonth(it.paidAt)) }
-        }.sortedDescending()
-        listOf("Tất cả") + months
-    }
-
-    var selectedPeriod by rememberSaveable { mutableStateOf("Tất cả") }
-    if (selectedPeriod !in availablePeriods) selectedPeriod = "Tất cả"
-
-    val filteredHarvests = remember(opsState?.harvests, selectedPeriod) {
-        (opsState?.harvests ?: emptyList()).filter {
-            selectedPeriod == "Tất cả" || formatEpochMonth(it.harvestedAt) == selectedPeriod
-        }
-    }
-    val filteredSales = remember(opsState?.sales, selectedPeriod) {
-        (opsState?.sales ?: emptyList()).filter {
-            it.status == FarmRecordStatus.POSTED &&
-                (selectedPeriod == "Tất cả" || formatEpochMonth(it.soldAt) == selectedPeriod)
-        }
-    }
-    val filteredExpenses = remember(opsState?.expenses, selectedPeriod) {
-        (opsState?.expenses ?: emptyList()).filter {
-            it.status == FarmRecordStatus.POSTED &&
-                (selectedPeriod == "Tất cả" || formatEpochMonth(it.paidAt) == selectedPeriod)
-        }
-    }
-
-    val totalHarvestGrams = filteredHarvests.sumOf { it.quantityGrams }
-    val totalHarvestKg = totalHarvestGrams / 1000L
-    val totalRevenueVnd = filteredSales.sumOf { it.totalVnd }
-    val totalExpenseVnd = filteredExpenses.sumOf { it.amountVnd }
-    val totalInventoryKg = remember(opsState?.inventory) { opsState?.inventory?.sumOf { it.totalKg } ?: 0 }
-
-    val previousPeriod = remember(selectedPeriod, availablePeriods) {
-        val idx = availablePeriods.indexOf(selectedPeriod)
-        if (selectedPeriod != "Tất cả" && idx > 0 && idx + 1 < availablePeriods.size) {
-            availablePeriods[idx + 1]
-        } else null
-    }
-    val prevHarvestKg = remember(opsState?.harvests, previousPeriod) {
-        if (previousPeriod == null) 0L
-        else (opsState?.harvests ?: emptyList())
-            .filter { formatEpochMonth(it.harvestedAt) == previousPeriod }
-            .sumOf { it.quantityGrams } / 1000L
-    }
-    val prevRevenueVnd = remember(opsState?.sales, previousPeriod) {
-        if (previousPeriod == null) 0L
-        else (opsState?.sales ?: emptyList())
-            .filter { it.status == FarmRecordStatus.POSTED && formatEpochMonth(it.soldAt) == previousPeriod }
-            .sumOf { it.totalVnd }
-    }
-    val prevExpenseVnd = remember(opsState?.expenses, previousPeriod) {
-        if (previousPeriod == null) 0L
-        else (opsState?.expenses ?: emptyList())
-            .filter { it.status == FarmRecordStatus.POSTED && formatEpochMonth(it.paidAt) == previousPeriod }
-            .sumOf { it.amountVnd }
-    }
-
-    val harvestGrowth = remember(totalHarvestKg, prevHarvestKg, previousPeriod, opsState?.report) {
-        if (previousPeriod != null) computeGrowthPercent(totalHarvestKg, prevHarvestKg)
-        else {
-            val ordered = (opsState?.report?.monthlyHarvest ?: emptyList()).sortedBy { it.yearMonth }
-            if (ordered.size >= 2) computeGrowthPercent(ordered.last().totalGrams, ordered[ordered.lastIndex - 1].totalGrams) else null
-        }
-    }
-    val revenueGrowth = remember(totalRevenueVnd, prevRevenueVnd, previousPeriod, opsState?.report) {
-        if (previousPeriod != null) computeGrowthPercent(totalRevenueVnd, prevRevenueVnd)
-        else {
-            val ordered = (opsState?.report?.monthlyRevenue ?: emptyList()).sortedBy { it.yearMonth }
-            if (ordered.size >= 2) computeGrowthPercent(ordered.last().totalVnd, ordered[ordered.lastIndex - 1].totalVnd) else null
-        }
-    }
-    val expenseGrowth = remember(totalExpenseVnd, prevExpenseVnd, previousPeriod, opsState?.report) {
-        if (previousPeriod != null) computeGrowthPercent(totalExpenseVnd, prevExpenseVnd)
-        else {
-            val ordered = (opsState?.report?.monthlyExpense ?: emptyList()).sortedBy { it.yearMonth }
-            if (ordered.size >= 2) computeGrowthPercent(ordered.last().totalVnd, ordered[ordered.lastIndex - 1].totalVnd) else null
-        }
-    }
-
-    // Grouped Revenue vs Expense series (last 6 months or 4 weeks)
-    val groupedFinanceData: List<Triple<String, Long, Long>> = remember(selectedPeriod, filteredSales, filteredExpenses) {
-        if (selectedPeriod == "Tất cả") {
-            val months = buildSet {
-                filteredSales.forEach { add(formatEpochMonth(it.soldAt)) }
-                filteredExpenses.forEach { add(formatEpochMonth(it.paidAt)) }
-            }.sortedBy {
-                val p = it.split("/")
-                if (p.size == 2) "${p[1]}-${p[0]}" else it
-            }.takeLast(6)
-            months.map { m ->
-                val rev = filteredSales.filter { formatEpochMonth(it.soldAt) == m }.sumOf { it.totalVnd }
-                val exp = filteredExpenses.filter { formatEpochMonth(it.paidAt) == m }.sumOf { it.amountVnd }
-                Triple("T${m.substringBefore("/").trimStart('0').ifBlank { m }}", rev, exp)
+private fun ReferenceFormRow(
+    label: String,
+    value: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    choices: List<Pair<String, String>> = emptyList(),
+    click: (() -> Unit)? = null,
+    onChoice: (String) -> Unit = {}
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, Modifier.weight(.9f), fontSize = 12.sp, color = ReferenceMuted)
+        Box(Modifier.weight(2f)) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 42.dp).clip(RoundedCornerShape(11.dp)).background(FarmColors.surface)
+                    .border(1.dp, ReferenceLine, RoundedCornerShape(11.dp))
+                    .clickable(enabled = click != null || choices.isNotEmpty()) { if (click != null) click() else expanded = true }
+                    .padding(horizontal = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(icon, null, Modifier.size(17.dp), tint = ReferenceGreen)
+                Text(value, Modifier.weight(1f), color = ReferenceText, fontSize = 12.sp, maxLines = 1)
+                Icon(Icons.Outlined.ArrowDropDown, null, Modifier.size(18.dp), tint = ReferenceText)
             }
-        } else {
-            fun weekOfMonth(epochMs: Long): Int {
-                val day = Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).toLocalDate().dayOfMonth
-                return ((day - 1) / 7).coerceIn(0, 3)
-            }
-            (0..3).map { w ->
-                val rev = filteredSales.filter { weekOfMonth(it.soldAt) == w }.sumOf { it.totalVnd }
-                val exp = filteredExpenses.filter { weekOfMonth(it.paidAt) == w }.sumOf { it.amountVnd }
-                Triple("Tuần ${w + 1}", rev, exp)
-            }
-        }
-    }
-
-    val singleBarData: List<Pair<String, Long>> = remember(tab, selectedPeriod, filteredHarvests, filteredSales, filteredExpenses) {
-        if (selectedPeriod == "Tất cả") {
-            val months = buildSet {
-                filteredHarvests.forEach { add(formatEpochMonth(it.harvestedAt)) }
-                filteredSales.forEach { add(formatEpochMonth(it.soldAt)) }
-                filteredExpenses.forEach { add(formatEpochMonth(it.paidAt)) }
-            }.sortedBy {
-                val p = it.split("/")
-                if (p.size == 2) "${p[1]}-${p[0]}" else it
-            }.takeLast(6)
-            months.map { m ->
-                val value = when (tab) {
-                    1 -> filteredHarvests.filter { formatEpochMonth(it.harvestedAt) == m }.sumOf { it.quantityGrams } / 1000L
-                    2 -> filteredSales.filter { formatEpochMonth(it.soldAt) == m }.sumOf { it.totalVnd }
-                    else -> filteredExpenses.filter { formatEpochMonth(it.paidAt) == m }.sumOf { it.amountVnd }
-                }
-                "T${m.substringBefore("/").trimStart('0').ifBlank { m }}" to value
-            }
-        } else {
-            fun weekOfMonth(epochMs: Long): Int {
-                val day = Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).toLocalDate().dayOfMonth
-                return ((day - 1) / 7).coerceIn(0, 3)
-            }
-            (0..3).map { w ->
-                val value = when (tab) {
-                    1 -> filteredHarvests.filter { weekOfMonth(it.harvestedAt) == w }.sumOf { it.quantityGrams } / 1000L
-                    2 -> filteredSales.filter { weekOfMonth(it.soldAt) == w }.sumOf { it.totalVnd }
-                    else -> filteredExpenses.filter { weekOfMonth(it.paidAt) == w }.sumOf { it.amountVnd }
-                }
-                "Tuần ${w + 1}" to value
-            }
-        }
-    }
-
-    val breakdownRows: List<Pair<String, Long>> = remember(tab, selectedPeriod, filteredHarvests, filteredSales, filteredExpenses, opsState?.report) {
-        when (tab) {
-            1 -> filteredHarvests.groupBy { it.cropName }
-                .map { (cropName, items) -> cropName to (items.sumOf { it.quantityGrams } / 1000L) }
-                .filter { it.second > 0L }
-                .sortedByDescending { it.second }
-            2 -> {
-                val byCrop = opsState?.report?.revenueByCrop ?: emptyList()
-                if (selectedPeriod == "Tất cả" && byCrop.isNotEmpty()) {
-                    byCrop.map { it.cropName to (it.totalVnd / 1000L) }.filter { it.second > 0L }
-                } else {
-                    filteredSales.groupBy { it.customerName?.ifBlank { "Khách lẻ" } ?: "Khách lẻ" }
-                        .map { (cust, items) -> cust to (items.sumOf { it.totalVnd } / 1000L) }
-                        .filter { it.second > 0L }
-                        .sortedByDescending { it.second }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                choices.forEach { (id, name) ->
+                    DropdownMenuItem(text = { Text(name) }, onClick = { onChoice(id); expanded = false })
                 }
             }
-            else -> filteredExpenses.groupBy { it.category }
-                .map { (cat, items) -> cat to (items.sumOf { it.amountVnd } / 1000L) }
-                .filter { it.second > 0L }
-                .sortedByDescending { it.second }
         }
     }
+}
 
-    val harvestKgText = remember(totalHarvestGrams) {
-        val kg = totalHarvestGrams / 1000.0
-        if (totalHarvestGrams % 1000L == 0L) "${totalHarvestGrams / 1000L} kg"
-        else String.format(Locale.forLanguageTag("vi-VN"), "%.1f kg", kg)
-    }
-
-    val harvestTotalPoolKg = (totalHarvestKg + totalInventoryKg.toLong()).coerceAtLeast(0L)
-    val harvestRatioPercent = if (harvestTotalPoolKg > 0L) {
-        ((totalHarvestKg * 100L) / harvestTotalPoolKg).toInt().coerceIn(0, 100)
-    } else 0
-
-    val insightText = remember(totalHarvestKg, prevHarvestKg, totalRevenueVnd, totalExpenseVnd) {
-        buildReportInsight(totalHarvestKg, prevHarvestKg, totalRevenueVnd, totalExpenseVnd)
-    }
-
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp)
+@Composable
+private fun ReferenceEntry(
+    label: String,
+    value: String,
+    onChange: (String) -> Unit,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    unit: String = "",
+    numeric: Boolean = false
+) {
+    val requester = remember { androidx.compose.ui.focus.FocusRequester() }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 49.dp).clip(RoundedCornerShape(11.dp)).background(FarmColors.surface)
+            .border(1.dp, ReferenceLine, RoundedCornerShape(11.dp)).clickable { requester.requestFocus() }.padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(11.dp)
     ) {
-        // Header: "Báo cáo" + Subtitle + Month Pill Dropdown
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Báo cáo", style = MaterialTheme.typography.headlineSmall, color = Ink)
-                Text("Tổng quan hiệu quả sản xuất", fontSize = 12.sp, color = Muted)
-            }
+        Icon(icon, null, Modifier.size(21.dp), tint = ReferenceMuted)
+        Column(Modifier.weight(1f).padding(vertical = 5.dp)) {
+            Text(label, color = ReferenceMuted, fontSize = 10.sp)
+            BasicTextField(
+                value, onChange, modifier = Modifier.fillMaxWidth().focusRequester(requester).semantics { contentDescription = label },
+                singleLine = true,
+                textStyle = androidx.compose.ui.text.TextStyle(color = ReferenceText, fontSize = 16.sp, fontWeight = FontWeight.Bold),
+                cursorBrush = SolidColor(ReferenceGreen),
+                keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Number else KeyboardType.Text),
+                decorationBox = { field ->
+                    Box { if (value.isEmpty()) Text(if (numeric) "Nhập số lượng" else "Nhập nội dung", color = ReferenceMuted, fontSize = 15.sp); field() }
+                }
+            )
+        }
+        if (unit.isNotBlank()) Text(unit, fontSize = 12.sp, color = ReferenceMuted)
+    }
+}
+
+@Composable
+fun ReportScreen(
+    operationsViewModel: FarmOperationsViewModel? = null,
+    farmId: String = "",
+    openLogs: () -> Unit = {}
+) {
+    val state = operationsViewModel?.uiState?.collectAsState()?.value
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("farm_report_targets", android.content.Context.MODE_PRIVATE) }
+    val currentMonth = java.time.YearMonth.now()
+    val monthFormatter = remember { DateTimeFormatter.ofPattern("M/yyyy") }
+    var selected by rememberSaveable { mutableStateOf(currentMonth.toString()) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var monthMenu by remember { mutableStateOf(false) }
+    var targetDialog by remember { mutableStateOf(false) }
+    val month = selected.takeIf { it.isNotEmpty() }?.let { java.time.YearMonth.parse(it) }
+    val targetKey = "$farmId:$selected"
+    var target by remember(targetKey) { mutableStateOf(prefs.getLong(targetKey, 0L)) }
+
+    fun period(epochMs: Long): java.time.YearMonth =
+        java.time.YearMonth.from(Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()))
+
+    val harvests = state?.harvests.orEmpty()
+    val sales = state?.sales.orEmpty().filter { it.status == FarmRecordStatus.POSTED }
+    val expenses = state?.expenses.orEmpty().filter { it.status == FarmRecordStatus.POSTED }
+    val harvestByMonth = harvests.groupBy { period(it.harvestedAt) }.mapValues { (_, rows) -> rows.sumOf { it.quantityGrams } }
+    val saleByMonth = sales.groupBy { period(it.soldAt) }.mapValues { (_, rows) -> rows.sumOf { it.totalVnd } }
+    val expenseByMonth = expenses.groupBy { period(it.paidAt) }.mapValues { (_, rows) -> rows.sumOf { it.amountVnd } }
+    val periods = (harvestByMonth.keys + saleByMonth.keys + expenseByMonth.keys + currentMonth).sortedDescending()
+    val chartMonth = month ?: periods.first()
+    val chartMonths = (5L downTo 0L).map { chartMonth.minusMonths(it) }
+    val prevMonth = chartMonth.minusMonths(1)
+    fun sumFor(values: Map<java.time.YearMonth, Long>): Long = if (month == null) values.values.sum() else values[month] ?: 0L
+    fun monthGrowth(values: Map<java.time.YearMonth, Long>): Int? =
+        computeGrowthPercent(values[chartMonth] ?: 0L, values[prevMonth] ?: 0L)
+
+    val harvestGrams = sumFor(harvestByMonth)
+    val harvestKg = harvestGrams / 1000L
+    val revenue = sumFor(saleByMonth)
+    val expense = sumFor(expenseByMonth)
+    val stockTrend = state?.report?.stockTrend(chartMonth).orEmpty()
+    val stock = if (month == null || month == currentMonth) state?.inventory.orEmpty().sumOf { it.totalKg }.toLong()
+        else (stockTrend.lastOrNull() ?: 0L) / 1000L
+    val stockGrowth = if (stockTrend.size >= 2) computeGrowthPercent(stockTrend.last(), stockTrend[stockTrend.lastIndex - 1]) else null
+    val tabs = listOf("Tổng quan", "Sản lượng", "Doanh thu", "Chi phí")
+    val progress = if (target > 0L) (harvestGrams / 10.0 / target).toInt().coerceIn(0, 100) else 0
+
+    ReferencePage {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Box(Modifier.weight(1f)) { ReferenceTitle("Báo cáo", "Tổng quan hiệu quả sản xuất") }
             Box {
                 Row(
-                    Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.White)
-                        .border(1.dp, Line, RoundedCornerShape(12.dp))
-                        .clickable { showPeriodMenu = true }
-                        .padding(horizontal = 11.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    Modifier.clip(RoundedCornerShape(12.dp)).background(FarmColors.surface).clickable { monthMenu = true }.padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Icon(Icons.Outlined.CalendarMonth, null, tint = Forest, modifier = Modifier.size(15.dp))
-                    Text(
-                        if (selectedPeriod == "Tất cả") "Tất cả" else "Tháng $selectedPeriod",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Ink
-                    )
-                    Icon(Icons.Outlined.KeyboardArrowDown, null, tint = Muted, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Outlined.CalendarToday, null, Modifier.size(14.dp), tint = ReferenceText)
+                    Text(month?.let { "Tháng ${it.format(monthFormatter)}" } ?: "Tất cả", color = ReferenceText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Icon(Icons.Outlined.ArrowDropDown, null, Modifier.size(15.dp), tint = ReferenceText)
                 }
-                DropdownMenu(expanded = showPeriodMenu, onDismissRequest = { showPeriodMenu = false }) {
-                    availablePeriods.forEach { period ->
-                        DropdownMenuItem(
-                            text = { Text(if (period == "Tất cả") "Tất cả thời gian" else "Tháng $period") },
-                            onClick = {
-                                selectedPeriod = period
-                                showPeriodMenu = false
-                            }
-                        )
+                DropdownMenu(expanded = monthMenu, onDismissRequest = { monthMenu = false }) {
+                    DropdownMenuItem(text = { Text("Tất cả") }, onClick = { selected = ""; monthMenu = false })
+                    periods.forEach { item ->
+                        DropdownMenuItem(text = { Text("Tháng ${item.format(monthFormatter)}") }, onClick = { selected = item.toString(); monthMenu = false })
                     }
                 }
             }
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            tabs.forEachIndexed { index, label -> ReferenceChip(label, tab == index, { tab = index }, Modifier.weight(if (index == 3) .75f else 1f)) }
+        }
+        ReferenceMetrics(
+            ReferenceMetric(referenceKg(harvestGrams), monthGrowth(harvestByMonth)),
+            ReferenceMetric("${number(revenue)} đ", monthGrowth(saleByMonth)),
+            ReferenceMetric("${number(expense)} đ", monthGrowth(expenseByMonth)),
+            ReferenceMetric("${number(stock)} kg", stockGrowth),
+            tinted = true
+        )
+        val chart = chartMonths.map { item ->
+            val label = "T${item.monthValue}"
+            when (tab) {
+                1 -> Triple(label, (harvestByMonth[item] ?: 0L) / 1000L, 0L)
+                2 -> Triple(label, saleByMonth[item] ?: 0L, 0L)
+                3 -> Triple(label, expenseByMonth[item] ?: 0L, 0L)
+                else -> Triple(label, saleByMonth[item] ?: 0L, expenseByMonth[item] ?: 0L)
+            }
+        }
+        ReferenceBars(if (tab == 0) "Doanh thu & Chi phí" else tabs[tab], chart, if (tab == 0) listOf("Doanh thu", "Chi phí") else listOf(tabs[tab]), inKg = tab == 1)
 
-        Spacer(Modifier.height(14.dp))
-
-        // 4 Filter Pills: Tổng quan | Sản lượng | Doanh thu | Chi phí
-        val tabLabels = listOf("Tổng quan", "Sản lượng", "Doanh thu", "Chi phí")
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            tabLabels.forEachIndexed { idx, label ->
-                val isSelected = tab == idx
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(if (isSelected) Forest else Color.White)
-                        .clickable { tab = idx }
-                        .padding(horizontal = 15.dp, vertical = 9.dp)
-                ) {
-                    Text(
-                        label,
-                        fontSize = 12.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isSelected) Color.White else Ink
-                    )
+        if (tab == 0 || tab == 1) {
+            ReferenceHarvestProgress(progress, harvestKg, target, onTarget = { targetDialog = true })
+        }
+        if (tab > 0) {
+            val breakdown = when (tab) {
+                1 -> harvests.filter { month == null || period(it.harvestedAt) == month }
+                    .groupBy { it.cropName }.mapValues { (_, rows) -> rows.sumOf { it.quantityGrams } }
+                2 -> sales.filter { month == null || period(it.soldAt) == month }
+                    .groupBy { it.customerName.orEmpty().ifBlank { "Khách lẻ" } }.mapValues { (_, rows) -> rows.sumOf { it.totalVnd } }
+                else -> expenses.filter { month == null || period(it.paidAt) == month }
+                    .groupBy { it.category }.mapValues { (_, rows) -> rows.sumOf { it.amountVnd } }
+            }
+            if (breakdown.isNotEmpty()) ReferenceCard {
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(listOf("", "Theo loại cây", "Theo khách hàng", "Theo hạng mục")[tab], fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    breakdown.entries.sortedByDescending { it.value }.forEach { (label, amount) ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(label, Modifier.weight(1f), fontSize = 12.sp)
+                            Text(if (tab == 1) referenceKg(amount) else "${number(amount)} đ", fontSize = 12.sp)
+                        }
+                        LinearProgressIndicator(progress = { amount.toFloat() / breakdown.values.max().coerceAtLeast(1L) }, color = ReferenceGreen, trackColor = ReferenceLine, modifier = Modifier.fillMaxWidth().height(4.dp))
+                    }
                 }
             }
         }
-
-        Spacer(Modifier.height(16.dp))
-
-        // 2x2 KPI Summary Cards
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            KpiSparkCard(
-                title = "Sản lượng",
-                value = harvestKgText,
-                icon = Icons.Outlined.Eco,
-                accentColor = Forest,
-                cardTint = Color(0xFFE7F3E2),
-                growthPercent = harvestGrowth,
-                sparkPoints = (opsState?.report?.monthlyHarvest ?: emptyList()).sortedBy { it.yearMonth }.map { it.totalGrams.toFloat() },
-                modifier = Modifier.weight(1f)
-            ) { tab = 1 }
-            KpiSparkCard(
-                title = "Doanh thu",
-                value = "${vndFormatter.format(totalRevenueVnd)} đ",
-                icon = Icons.Outlined.MonetizationOn,
-                accentColor = Color(0xFFD6982B),
-                cardTint = Color(0xFFFCF3DC),
-                growthPercent = revenueGrowth,
-                sparkPoints = (opsState?.report?.monthlyRevenue ?: emptyList()).sortedBy { it.yearMonth }.map { it.totalVnd.toFloat() },
-                modifier = Modifier.weight(1f)
-            ) { tab = 2 }
-        }
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            KpiSparkCard(
-                title = "Chi phí",
-                value = "${vndFormatter.format(totalExpenseVnd)} đ",
-                icon = Icons.Outlined.AccountBalanceWallet,
-                accentColor = Coral,
-                cardTint = Color(0xFFFBEAE7),
-                growthPercent = expenseGrowth,
-                sparkPoints = (opsState?.report?.monthlyExpense ?: emptyList()).sortedBy { it.yearMonth }.map { it.totalVnd.toFloat() },
-                modifier = Modifier.weight(1f)
-            ) { tab = 3 }
-            KpiSparkCard(
-                title = "Tồn kho",
-                value = "${number(totalInventoryKg)} kg",
-                icon = Icons.Outlined.Inventory2,
-                accentColor = Color(0xFF3E84C2),
-                cardTint = Color(0xFFE5F1FB),
-                growthPercent = if (totalInventoryKg > 0) null else 0,
-                sparkPoints = listOf(0.3f, 0.5f, 0.45f, 0.72f, 0.8f),
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        Spacer(Modifier.height(16.dp))
-
-        if (tab == 0) {
-            // Grouped Bar Chart Card: "Doanh thu & Chi phí"
-            FarmCard {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Doanh thu & Chi phí", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Ink)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(Forest))
-                            Text("Doanh thu", fontSize = 10.sp, color = Muted)
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(Coral))
-                            Text("Chi phí", fontSize = 10.sp, color = Muted)
-                        }
-                    }
+        val insight = buildReportInsight(harvestKg, (harvestByMonth[prevMonth] ?: 0L) / 1000L, revenue, expense)
+        ReferenceCard(Modifier.fillMaxWidth(), FarmColors.soft, onClick = openLogs) {
+            Row(Modifier.padding(9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ReferenceIcon(Icons.Outlined.Eco, ReferenceGreen)
+                Column(Modifier.weight(1f)) {
+                    Text(insight, fontSize = 11.sp, color = ReferenceText)
+                    Text("Lợi nhuận: ${number(revenue - expense)} đ", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = ReferenceGreen)
                 }
-                Spacer(Modifier.height(16.dp))
-
-                if (groupedFinanceData.isEmpty() || groupedFinanceData.all { it.second == 0L && it.third == 0L }) {
-                    Text(
-                        "Chưa có dữ liệu doanh thu và chi phí trong kỳ \"$selectedPeriod\".",
-                        color = Muted,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(vertical = 22.dp)
-                    )
-                } else {
-                    val rawMax = groupedFinanceData.maxOf { maxOf(it.second, it.third) }.coerceAtLeast(100_000L)
-                    val roundedMax = ((rawMax + 499_999L) / 500_000L) * 500_000L
-                    Row(Modifier.fillMaxWidth().height(155.dp)) {
-                        Column(Modifier.fillMaxHeight().width(36.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                            (3 downTo 0).forEach { step ->
-                                Text(formatCompactVndAxis(roundedMax * step / 3), fontSize = 9.sp, color = Muted)
-                            }
-                        }
-                        Canvas(
-                            Modifier.weight(1f).fillMaxHeight()
-                                .semantics { contentDescription = "Biểu đồ doanh thu và chi phí" }
-                        ) {
-                            repeat(4) { i ->
-                                val y = size.height * i / 3
-                                drawLine(Line, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
-                            }
-                            val slot = size.width / groupedFinanceData.size
-                            val barW = (slot * 0.28f).coerceAtLeast(8f)
-                            groupedFinanceData.forEachIndexed { idx, (_, rev, exp) ->
-                                val center = slot * idx + slot / 2f
-                                val revH = (size.height * rev.toFloat() / roundedMax.toFloat()).coerceAtLeast(0f)
-                                val expH = (size.height * exp.toFloat() / roundedMax.toFloat()).coerceAtLeast(0f)
-                                if (revH > 0f) {
-                                    drawRoundRect(
-                                        color = Forest,
-                                        topLeft = Offset(center - barW - 2.dp.toPx(), size.height - revH),
-                                        size = Size(barW, revH),
-                                        cornerRadius = CornerRadius(6f)
-                                    )
-                                }
-                                if (expH > 0f) {
-                                    drawRoundRect(
-                                        color = Coral,
-                                        topLeft = Offset(center + 2.dp.toPx(), size.height - expH),
-                                        size = Size(barW, expH),
-                                        cornerRadius = CornerRadius(6f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth().padding(start = 36.dp, top = 8.dp), horizontalArrangement = Arrangement.SpaceAround) {
-                        groupedFinanceData.forEach { (label, _, _) -> Text(label, fontSize = 10.sp, color = Muted) }
-                    }
-                }
+                Icon(Icons.Outlined.ChevronRight, "Xem nhật ký", tint = ReferenceGreen)
             }
-
-            Spacer(Modifier.height(14.dp))
-
-            // Harvest Progress Donut Card: "Tiến độ thu hoạch"
-            FarmCard {
-                Text("Tiến độ thu hoạch", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Ink)
-                Spacer(Modifier.height(14.dp))
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(20.dp)
-                ) {
-                    CircularProgressRing(
-                        percent = harvestRatioPercent,
-                        size = 94.dp,
-                        strokeWidth = 11.dp,
-                        activeColor = Forest,
-                        trackColor = Color(0xFFE9EEE4),
-                        labelSizeSp = 18
-                    )
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(Forest))
-                            Spacer(Modifier.width(7.dp))
-                            Text("Đã thu hoạch", fontSize = 12.sp, color = Muted, modifier = Modifier.weight(1f))
-                            Text("${number(totalHarvestKg)} kg", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Ink)
-                        }
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(Coral))
-                            Spacer(Modifier.width(7.dp))
-                            Text("Còn lại (Tồn kho)", fontSize = 12.sp, color = Muted, modifier = Modifier.weight(1f))
-                            Text("${number(totalInventoryKg)} kg", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Ink)
-                        }
-                        HorizontalDivider(color = Line)
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Tổng:", fontSize = 12.sp, color = Muted, modifier = Modifier.weight(1f))
-                            Text("${number(harvestTotalPoolKg)} kg", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Ink)
-                        }
-                    }
-                }
-            }
-        } else {
-            // Focused single-metric chart & breakdown for Sản lượng / Doanh thu / Chi phí tabs
-            FarmCard {
-                Text(
-                    when (tab) {
-                        1 -> "Biểu đồ sản lượng (kg)"
-                        2 -> "Biểu đồ doanh thu"
-                        else -> "Biểu đồ chi phí"
-                    },
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                    color = Ink
+        }
+    }
+    if (targetDialog) {
+        var value by rememberSaveable { mutableStateOf(target.takeIf { it > 0L }?.toString().orEmpty()) }
+        AlertDialog(
+            onDismissRequest = { targetDialog = false },
+            title = { Text("Mục tiêu thu hoạch") },
+            text = {
+                OutlinedTextField(
+                    value, { value = it.filter(Char::isDigit).take(9) }, singleLine = true,
+                    label = { Text("Sản lượng mục tiêu (kg)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                 )
-                Spacer(Modifier.height(14.dp))
-                val maxVal = (singleBarData.maxOfOrNull { it.second } ?: 0L).coerceAtLeast(1L)
-                val roundedMax = if (tab == 1) ((maxVal + 9L) / 10L) * 10L else ((maxVal + 499_999L) / 500_000L) * 500_000L
-                if (singleBarData.isEmpty() || singleBarData.all { it.second == 0L }) {
-                    Text("Chưa có dữ liệu phát sinh trong kỳ \"$selectedPeriod\".", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 20.dp))
-                } else {
-                    Row(Modifier.fillMaxWidth().height(155.dp)) {
-                        Column(Modifier.fillMaxHeight().width(38.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                            (3 downTo 0).forEach { step ->
-                                val tick = roundedMax * step / 3
-                                Text(if (tab == 1) "$tick" else formatCompactVndAxis(tick), fontSize = 9.sp, color = Muted)
-                            }
-                        }
-                        Canvas(Modifier.weight(1f).fillMaxHeight()) {
-                            repeat(4) { i ->
-                                val y = size.height * i / 3
-                                drawLine(Line, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
-                            }
-                            val slot = size.width / singleBarData.size
-                            val barColor = when (tab) {
-                                1 -> Forest
-                                2 -> Color(0xFFD6982B)
-                                else -> Coral
-                            }
-                            singleBarData.forEachIndexed { idx, (_, value) ->
-                                val h = size.height * value.toFloat() / roundedMax.toFloat()
-                                drawRoundRect(
-                                    color = barColor,
-                                    topLeft = Offset(slot * idx + slot * 0.25f, size.height - h),
-                                    size = Size(slot * 0.44f, h),
-                                    cornerRadius = CornerRadius(7f)
-                                )
-                            }
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth().padding(start = 38.dp, top = 8.dp), horizontalArrangement = Arrangement.SpaceAround) {
-                        singleBarData.forEach { (label, _) -> Text(label, fontSize = 10.sp, color = Muted) }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            FarmCard {
-                Text(
-                    when (tab) {
-                        1 -> "Sản lượng theo loại cây"
-                        2 -> if (selectedPeriod == "Tất cả" && (opsState?.report?.revenueByCrop?.isNotEmpty() == true)) "Doanh thu theo loại cây" else "Doanh thu theo khách hàng"
-                        else -> "Chi phí theo hạng mục"
-                    },
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                    color = Ink
-                )
-                Spacer(Modifier.height(14.dp))
-                if (breakdownRows.isEmpty()) {
-                    Text("Chưa có số liệu phân bổ trong kỳ này.", color = Muted, fontSize = 12.sp)
-                } else {
-                    val topRows = breakdownRows.take(5)
-                    val colors = listOf(Forest, Leaf, Color(0xFF3E84C2), Coral, Violet)
-                    val totalSum = topRows.sumOf { it.second }.coerceAtLeast(1L).toFloat()
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                        Canvas(Modifier.size(105.dp)) {
-                            var start = -90f
-                            topRows.forEachIndexed { i, (_, v) ->
-                                val sweep = (v.toFloat() / totalSum) * 360f
-                                val gap = if (topRows.size > 1) 3f else 0f
-                                drawArc(
-                                    colors[i % colors.size],
-                                    start,
-                                    (sweep - gap).coerceAtLeast(1f),
-                                    false,
-                                    Offset(10.dp.toPx(), 10.dp.toPx()),
-                                    Size(size.width - 20.dp.toPx(), size.height - 20.dp.toPx()),
-                                    style = Stroke(16.dp.toPx(), cap = StrokeCap.Butt)
-                                )
-                                start += sweep
-                            }
-                        }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                            topRows.forEachIndexed { i, (label, value) ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(Modifier.size(8.dp).background(colors[i % colors.size], CircleShape))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(label, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                    Text(if (tab == 1) "${number(value)} kg" else "${number(value)}k", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(14.dp))
-
-        // Smart Insight Banner
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(Pale)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Box(
-                Modifier.size(32.dp).clip(CircleShape).background(Color.White),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Outlined.Eco, null, tint = Forest, modifier = Modifier.size(18.dp))
-            }
-            Text(
-                insightText,
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-                color = Ink,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.weight(1f)
-            )
-            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Forest, modifier = Modifier.size(18.dp))
-        }
-        Spacer(Modifier.height(16.dp))
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    target = value.toLongOrNull() ?: 0L
+                    prefs.edit().apply { if (target > 0L) putLong(targetKey, target) else remove(targetKey) }.apply()
+                    targetDialog = false
+                }) { Text("Lưu") }
+            },
+            dismissButton = { TextButton(onClick = { targetDialog = false }) { Text("Hủy") } }
+        )
     }
 }
 
@@ -1596,7 +1113,7 @@ fun InventoryScreen(
                     val lotCount = stockLots.count { it.cropId == item.cropId && it.availableGrams > 0L }
                     Row(
                         Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(16.dp))
-                            .background(Color.White).clickable {
+                            .background(FarmColors.surface).clickable {
                                 selectedCropId = item.cropId
                                 selectedCropName = item.cropName
                                 quantity = item.totalKg.toString()
@@ -1640,7 +1157,7 @@ fun InventoryScreen(
             rows.forEach { product ->
                 Row(
                     Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(16.dp))
-                        .background(Color.White).clickable {
+                        .background(FarmColors.surface).clickable {
                             selectedCropName = product.name
                             quantity = product.quantity.toString()
                             error = ""

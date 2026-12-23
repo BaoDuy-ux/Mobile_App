@@ -3,11 +3,17 @@ package com.example.agriculture_management.ui
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Landscape
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -16,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -24,6 +31,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.agriculture_management.data.repository.FarmOperationsRepository
 import com.example.agriculture_management.data.repository.FarmRecordStatus
+import com.example.agriculture_management.data.repository.FieldSurveyRepository
 import com.example.agriculture_management.data.local.database.FarmDatabaseProvider
 import com.example.agriculture_management.data.repository.AuthRepository
 import com.example.agriculture_management.data.repository.LandPlotRepository
@@ -39,13 +47,21 @@ import com.example.agriculture_management.platform.reminder.ReminderNotification
 
 enum class Screen {
     Splash, Onboarding, Login, Home, Lands, LandDetail, AddLand, Crops, AddPlanting, QuickAction,
-    Logs, Report, Inventory, Reminders, Settings, Backup, Profile, More, Empty, Record
+    Logs, Report, Inventory, Reminders, Settings, Backup, Profile, More, Empty, Record, LandManagement, FarmWork
 }
 
 @Composable
 fun GreenFarmApp(store: FarmState? = null) {
     val context = LocalContext.current
     val state = remember(store) { store ?: FarmState(context.applicationContext) }
+    val systemDark = isSystemInDarkTheme()
+    val themePrefs = remember(context) { context.getSharedPreferences("farm_appearance", android.content.Context.MODE_PRIVATE) }
+    var appearanceOverride by remember { mutableStateOf(themePrefs.takeIf { it.contains("dark") }?.getBoolean("dark", false)) }
+    val dark = appearanceOverride ?: systemDark
+    fun setAppearance(value: Boolean) {
+        appearanceOverride = value
+        themePrefs.edit().putBoolean("dark", value).apply()
+    }
     val database = remember { FarmDatabaseProvider.get(context.applicationContext) }
 
     val authRepository = remember(database, context) {
@@ -82,6 +98,11 @@ fun GreenFarmApp(store: FarmState? = null) {
         }
     )
     val opsState by operationsViewModel.uiState.collectAsState()
+    val surveyRepository = remember(database) { FieldSurveyRepository(database) }
+    val surveys = key(activeFarmId) {
+        val flow = remember(surveyRepository, activeFarmId) { surveyRepository.observe(activeFarmId) }
+        flow.collectAsState(initial = emptyList()).value
+    }
     val roomLogs = remember(opsState.activities, opsState.harvests, opsState.sales, opsState.expenses) {
         buildRoomLogs(opsState)
     }
@@ -140,15 +161,19 @@ fun GreenFarmApp(store: FarmState? = null) {
 
     val screen = Screen.valueOf(route)
     val land = roomLands.find { it.id == selectedLand }
-    val mainTabs = listOf(Screen.Home, Screen.Lands, Screen.Report, Screen.Profile)
     BackHandler(history.isNotEmpty()) { back() }
 
-    FarmTheme {
+    FarmTheme(dark = dark) {
+        val palette = FarmColors
         Scaffold(
-            containerColor = Cream,
+            modifier = Modifier.background(
+                Brush.verticalGradient(listOf(palette.glow, palette.background, palette.background, palette.glow))
+            ),
+            containerColor = Color.Transparent,
+            contentColor = palette.text,
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
-                if (screen in mainTabs) {
+                if (screen.showsFarmBottomNav) {
                     FarmBottomNavBar(
                         currentScreen = screen,
                         onNavigate = { target ->
@@ -166,9 +191,10 @@ fun GreenFarmApp(store: FarmState? = null) {
             Box(Modifier.fillMaxSize().padding(padding).imePadding()) {
                 key(route, activeFarmId) {
                     when (screen) {
-                        Screen.Splash -> SplashScreen {
-                            if (authState.isLoggedIn) home() else go(Screen.Onboarding)
-                        }
+                        Screen.Splash -> FieldWelcome(
+                            next = { if (authState.isLoggedIn) home() else go(Screen.Onboarding) },
+                            toggleAppearance = { setAppearance(!dark) }
+                        )
                         Screen.Onboarding -> OnboardingScreen {
                             if (authState.isLoggedIn) home() else go(Screen.Login)
                         }
@@ -185,43 +211,86 @@ fun GreenFarmApp(store: FarmState? = null) {
                                 authViewModel.resetPassword(email, phone, newPass, onDone)
                             }
                         )
-                        Screen.Home -> HomeScreen(
-                            state = state,
-                            go = ::go,
-                            detail = { selectedLand = it; go(Screen.LandDetail) },
-                            lands = roomLands,
+                        Screen.Home -> ReferenceHome(
                             displayName = authState.user?.displayName ?: "Anh Nông Dân",
-                            farmName = authState.farm?.name.orEmpty(),
-                            cropsCount = plotState.crops.size,
-                            report = opsState.report,
-                            recentLogs = roomLogs,
+                            lands = roomLands,
                             plantings = plotState.plantings,
                             cropPhotos = plotState.crops.associate { it.id to it.photoUri },
-                            inventoryTotalKg = opsState.inventory.sumOf { it.totalKg },
-                            pendingReminders = opsState.reminders.count { it.status == FarmRecordStatus.PENDING },
-                            onQuickRecord = { kindIndex ->
-                                recordKind = kindIndex
-                                go(Screen.Record)
+                            report = opsState.report,
+                            stock = opsState.inventory.sumOf { it.totalKg },
+                            logs = roomLogs,
+                            reminders = opsState.reminders.count { FarmRecordStatus.isOpenReminder(it.status) },
+                            go = ::go,
+                            detail = { selectedLand = it; go(Screen.LandDetail) },
+                            record = { recordKind = it; go(Screen.Record) },
+                            toggleAppearance = { setAppearance(!dark) },
+                            weather = { FarmWeatherCard(activeFarmId) },
+                            monitoring = {
+                                ReferenceCard(Modifier.fillMaxWidth(), onClick = { go(Screen.FarmWork) }) {
+                                    Row(Modifier.fillMaxWidth().padding(11.dp), verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        ReferenceIcon(Icons.Outlined.Checklist, palette.accent)
+                                        Column(Modifier.weight(1f)) {
+                                            Text("Điều phối công việc", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                            Text("${opsState.reminders.count { FarmRecordStatus.isOpenReminder(it.status) }} việc đang mở", color = palette.muted, fontSize = 11.sp)
+                                        }
+                                        Icon(Icons.Outlined.ChevronRight, null, tint = palette.accent)
+                                    }
+                                }
+                                FieldOverview(
+                                    roomLands, plotState.plantings, surveys,
+                                    allLands = { go(Screen.Lands) },
+                                    detail = { selectedLand = it; go(Screen.LandDetail) }
+                                )
                             }
                         )
-                        Screen.Lands -> LandListScreen(
-                            state = state,
-                            back = ::back,
-                            add = { editing = false; go(Screen.AddLand) },
-                            detail = { selectedLand = it; go(Screen.LandDetail) },
+                        Screen.Lands -> ReferenceLands(
                             lands = roomLands,
-                            archivedLands = plotState.archivedPlots.map { it.toLand(emptyList()) },
-                            onRestorePlot = { plotId ->
-                                plotViewModel.restorePlot(plotId) {
-                                    message("Đã khôi phục thửa đất")
-                                }
-                            },
+                            archived = plotState.archivedPlots.map { it.toLand(emptyList()) },
                             plantings = plotState.plantings,
-                            plantingHistory = plotState.plantingHistory,
-                            addPlanting = { go(Screen.AddPlanting) },
-                            openCrops = { go(Screen.Crops) }
+                            history = plotState.plantingHistory,
+                            detail = { selectedLand = it; go(Screen.LandDetail) },
+                            restore = { plotViewModel.restorePlot(it) { message("Đã khôi phục thửa đất") } },
+                            newLand = { editing = false; go(Screen.AddLand) },
+                            newPlanting = { selectedLand = ""; go(Screen.AddPlanting) },
+                            crops = { go(Screen.Crops) },
+                            harvestedPlotIds = opsState.harvests.map { it.plotId }.toSet()
                         )
                         Screen.LandDetail -> if (land != null) {
+                            val current = plotState.plantings.filter { it.plotId == land.id }
+                            val all = current + plotState.plantingHistory.filter { it.plotId == land.id }
+                            val active = current.firstOrNull { it.status == "ACTIVE" }
+                            val display = active ?: current.firstOrNull()
+                            val plantingId = display?.id
+                            FieldMonitorScreen(
+                                land = land,
+                                planting = display,
+                                surveys = surveys.filter { it.plotId == land.id },
+                                activities = opsState.activities.filter { it.plotId == land.id },
+                                tasks = opsState.reminders.filter { reminder -> all.any { it.id == reminder.plantingId } },
+                                saving = opsState.saving,
+                                back = ::back,
+                                manage = { go(Screen.LandManagement) },
+                                editPhoto = { editing = true; go(Screen.AddLand) },
+                                startPlanting = { go(Screen.AddPlanting) },
+                                openLogs = { go(Screen.Logs) },
+                                saveSurvey = { scores, moisture, note, estimate ->
+                                    surveyRepository.record(activeFarmId, land.id, scores, note, estimate, moisture)
+                                },
+                                deleteSurvey = { surveyRepository.delete(activeFarmId, it) },
+                                water = { minutes, note, onSaved ->
+                                    if (plantingId != null) operationsViewModel.recordIrrigation(plantingId, minutes, note, onSaved)
+                                },
+                                addTask = { title, date, onSaved ->
+                                    if (plantingId != null) operationsViewModel.addReminder(plantingId, title, date, onSaved)
+                                },
+                                moveTask = operationsViewModel::moveTask,
+                                postpone = { operationsViewModel.postponeTask(it) { message("Đã dời lịch tưới thêm 1 giờ") } }
+                            )
+                        } else {
+                            EmptyScreen(::back) { editing = false; go(Screen.AddLand) }
+                        }
+                        Screen.LandManagement -> if (land != null) {
                             val plotPlantings = plotState.plantings.filter { it.plotId == land.id }
                             val plotHistory = plotState.plantingHistory.filter { it.plotId == land.id }
                             val plotPlantingIds = (plotPlantings + plotHistory).map { it.id }.toSet()
@@ -250,7 +319,8 @@ fun GreenFarmApp(store: FarmState? = null) {
                                 },
                                 onArchivePlot = {
                                     plotViewModel.archivePlot(land.id) {
-                                        back()
+                                        history = emptyList()
+                                        route = Screen.Lands.name
                                         message("Đã lưu trữ thửa đất")
                                     }
                                 },
@@ -354,10 +424,20 @@ fun GreenFarmApp(store: FarmState? = null) {
                             }
                         ) { recordKind = it; go(Screen.Record) }
                         Screen.Logs -> LogsScreen(state, ::back, operationsViewModel) { go(Screen.QuickAction) }
-                        Screen.Report -> ReportScreen(::back, operationsViewModel)
+                        Screen.Report -> ReportScreen(operationsViewModel, activeFarmId) { go(Screen.Logs) }
+                        Screen.FarmWork -> FarmWorkScreen(
+                            tasks = opsState.reminders,
+                            logs = opsState.activities,
+                            report = opsState.report,
+                            saving = opsState.saving,
+                            back = ::back,
+                            openReminders = { go(Screen.Reminders) },
+                            openReport = { go(Screen.Report) },
+                            move = operationsViewModel::moveTask
+                        )
                         Screen.Inventory -> InventoryScreen(state, ::back, plotState.crops, operationsViewModel)
                         Screen.Reminders -> RemindersScreen(state, ::back, operationsViewModel, roomLands, plotState.plantings)
-                        Screen.Settings -> SettingsScreen(state, ::back, ::go, ::message, operationsViewModel)
+                        Screen.Settings -> SettingsScreen(state, ::back, ::go, ::message, operationsViewModel, ::setAppearance)
                         Screen.Backup -> BackupScreen(state, ::back, ::message, operationsViewModel)
                         Screen.Profile -> ProfileScreen(
                             state = state,
@@ -416,28 +496,33 @@ private fun LandPlot.toLand(plantings: List<PlantingSummary>): Land = Land(
     }
 )
 
+internal val Screen.showsFarmBottomNav: Boolean
+    get() = when (this) {
+        Screen.Home, Screen.Lands, Screen.LandDetail, Screen.LandManagement, Screen.Report, Screen.Profile -> true
+        else -> false
+    }
+
 @Composable
 fun FarmBottomNavBar(
     currentScreen: Screen,
     onNavigate: (Screen) -> Unit,
     onQuickAdd: () -> Unit
 ) {
-    Surface(
-        color = Color.White,
-        shadowElevation = 10.dp
-    ) {
+    val palette = FarmColors
+    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp)
+        .shadow(5.dp, RoundedCornerShape(28.dp)).farmGlass(palette, RoundedCornerShape(28.dp))) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .height(68.dp)
+                .height(62.dp)
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceAround
         ) {
             @Composable
             fun NavTabItem(target: Screen, label: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
-                val selected = currentScreen == target
+                val selected = currentScreen == target || target == Screen.Lands &&
+                    (currentScreen == Screen.LandDetail || currentScreen == Screen.LandManagement)
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -450,7 +535,7 @@ fun FarmBottomNavBar(
                     Icon(
                         icon,
                         contentDescription = label,
-                        tint = if (selected) Forest else Muted,
+                        tint = if (selected) palette.accent else palette.muted,
                         modifier = Modifier.size(22.dp)
                     )
                     Spacer(Modifier.height(3.dp))
@@ -458,15 +543,16 @@ fun FarmBottomNavBar(
                         label,
                         fontSize = 11.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (selected) Forest else Muted,
+                        color = if (selected) palette.accent else palette.muted,
                         maxLines = 1
                     )
                 }
             }
 
-            NavTabItem(Screen.Home, "Trang chủ", Icons.Outlined.Home)
-            NavTabItem(Screen.Lands, "Thửa đất", Icons.Outlined.Landscape)
+            NavTabItem(Screen.Home, "Trang chủ", Icons.Filled.Home)
+            NavTabItem(Screen.Lands, "Thửa đất", Icons.Filled.Landscape)
 
+            // Elevated center circular green "+" action button
             Box(
                 modifier = Modifier.weight(1f),
                 contentAlignment = Alignment.Center
@@ -476,7 +562,7 @@ fun FarmBottomNavBar(
                         .size(50.dp)
                         .shadow(6.dp, CircleShape)
                         .clip(CircleShape)
-                        .background(Forest)
+                        .background(Brush.verticalGradient(listOf(if (palette.dark) Color(0xFF90B94F) else Color(0xFF66944D), palette.action)))
                         .clickable(onClick = onQuickAdd),
                     contentAlignment = Alignment.Center
                 ) {
@@ -489,8 +575,8 @@ fun FarmBottomNavBar(
                 }
             }
 
-            NavTabItem(Screen.Report, "Báo cáo", Icons.Outlined.BarChart)
-            NavTabItem(Screen.Profile, "Cá nhân", Icons.Outlined.PersonOutline)
+            NavTabItem(Screen.Report, "Báo cáo", Icons.Filled.BarChart)
+            NavTabItem(Screen.Profile, "Cá nhân", Icons.Filled.Person)
         }
     }
 }

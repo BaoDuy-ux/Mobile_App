@@ -18,5 +18,6 @@ data class ActivityEntity(
     val performedAt: Long,
     val note: String = "",
     val photoUri: String? = null,
-    val createdAt: Long
+    val createdAt: Long,
+    val irrigationMinutes: Int? = null
 )

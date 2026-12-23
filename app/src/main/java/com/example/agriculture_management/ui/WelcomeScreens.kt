@@ -254,7 +254,7 @@ fun LoginScreen(
             },
             modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
             shape = RoundedCornerShape(13.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Forest, contentColor = androidx.compose.ui.graphics.Color.White)
+            colors = ButtonDefaults.buttonColors(containerColor = FarmColors.action, contentColor = androidx.compose.ui.graphics.Color.White)
         ) {
             Text(
                 when {

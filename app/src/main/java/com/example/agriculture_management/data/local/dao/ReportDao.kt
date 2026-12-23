@@ -29,6 +29,8 @@ data class MonthlyHarvestRow(
     val totalGrams: Long
 )
 
+data class MonthlyStockChange(val yearMonth: String, val deltaGrams: Long)
+
 data class FarmReportSummary(
     val totalRevenueVnd: Long = 0L,
     val totalExpenseVnd: Long = 0L,
@@ -38,7 +40,8 @@ data class FarmReportSummary(
     val revenueByCrop: List<CropRevenueTotal> = emptyList(),
     val monthlyRevenue: List<MonthlyFinanceRow> = emptyList(),
     val monthlyExpense: List<MonthlyFinanceRow> = emptyList(),
-    val monthlyHarvest: List<MonthlyHarvestRow> = emptyList()
+    val monthlyHarvest: List<MonthlyHarvestRow> = emptyList(),
+    val monthlyStockChanges: List<MonthlyStockChange> = emptyList()
 ) {
     val netProfitVnd: Long get() = totalRevenueVnd - totalExpenseVnd
     val totalHarvestKg: Double get() = totalHarvestGrams / 1000.0
@@ -143,4 +146,18 @@ interface ReportDao {
         """
     )
     fun observeMonthlyHarvest(farmId: String): Flow<List<MonthlyHarvestRow>>
+    @Query(
+        """
+        SELECT strftime('%Y-%m', sm.occurredAt / 1000, 'unixepoch', 'localtime') AS yearMonth,
+               SUM(sm.quantityDeltaGrams) AS deltaGrams
+        FROM stock_movements sm
+        INNER JOIN stock_lots sl ON sl.id = sm.lotId
+        INNER JOIN crops c ON c.id = sl.cropId
+        WHERE sl.farmId = :farmId AND c.archived = 0
+        GROUP BY yearMonth
+        ORDER BY yearMonth ASC
+        """
+    )
+    fun observeMonthlyStockChanges(farmId: String): Flow<List<MonthlyStockChange>>
+
 }

@@ -312,12 +312,18 @@ class FarmOperationsRepositoryTest {
     }
 
     @Test
-    fun backupExport_includesChecksumAndRestoresFull13TablesIntoFreshDatabase() = runTest {
-        opsRepository.recordCareActivity(plantingId, "WATER", "Tưới nhỏ giọt", "Buổi sáng")
+    fun backupExport_includesChecksumAndRestoresFieldSurveysIntoFreshDatabase() = runTest {
+        opsRepository.recordCareActivity(plantingId, "WATER", "Tưới nhỏ giọt", "Buổi sáng", irrigationMinutes = 35)
         opsRepository.recordHarvest(farmId, plantingId, cropId, 30, "Lứa 1")
         opsRepository.recordSaleFifo(farmId, cropName, 12, 240_000L, "Chị Mai")
         opsRepository.recordExpense(farmId, plantingId, "Vật tư", "Phân bón", 90_000L)
         opsRepository.createReminder(farmId, plantingId, "Kiểm tra sâu", fakeNow + 43_200_000L)
+        val surveys = FieldSurveyRepository(database, fakeClock)
+        val scores = listOf(90, null, 80, null, null, null, null, null, null)
+        assertTrue(surveys.record(farmId, plotId, List(9) { 102 }, "", null) is Outcome.Rejected)
+        assertTrue(surveys.record("other-farm", plotId, scores, "", null) is Outcome.Rejected)
+        val moisture = listOf(26.7, null, 36.0, null, null, null, null, null, null)
+        assertTrue(surveys.record(farmId, plotId, scores, "Khảo sát sáng", 100L, moisture) is Outcome.Ok)
 
         val exportedJson = opsRepository.exportFullBackupJson()
         val parsed = JSONObject(exportedJson)
@@ -327,7 +333,7 @@ class FarmOperationsRepositoryTest {
         assertEquals(64, checksum.length)
         assertEquals(checksum, FarmBackupManager.computeTablesChecksum(parsed))
 
-        // Restore into a completely fresh empty in-memory database to verify strict FK ordering across all 13 tables
+        // Restore into a fresh database to verify that parent plots exist before survey rows.
         val context = ApplicationProvider.getApplicationContext<Context>()
         val freshDb = Room.inMemoryDatabaseBuilder(context, FarmDatabase::class.java)
             .allowMainThreadQueries()
@@ -342,9 +348,36 @@ class FarmOperationsRepositoryTest {
             assertEquals(30_000L, summary.totalHarvestGrams)
             assertEquals(18, freshOps.observeInventory(farmId).first().first { it.cropId == cropId }.totalKg)
             assertEquals(1, freshOps.observeReminders(farmId).first().size)
+            val survey = FieldSurveyRepository(freshDb, fakeClock).observe(farmId).first().single()
+            assertEquals(scores, survey.scores())
+            assertEquals(85, survey.health())
+            assertEquals(100L, survey.estimatedKg)
+            assertEquals(moisture, survey.moisture())
+            val watering = freshOps.observeActivities(farmId).first().single { it.type == "WATER" }
+            assertEquals(35, watering.irrigationMinutes)
+            FieldSurveyRepository(freshDb, fakeClock).delete("other-farm", survey.id)
+            assertEquals(1, freshDb.fieldSurveyDao().listAll().size)
+            FieldSurveyRepository(freshDb, fakeClock).delete(farmId, survey.id)
+            assertTrue(freshDb.fieldSurveyDao().listAll().isEmpty())
         } finally {
             freshDb.close()
         }
+    }
+
+    @Test
+    fun taskMovesRemainDueAndSnoozePreservesStatus() = runTest {
+        val result = opsRepository.createReminder(farmId, plantingId, "Tưới nước", fakeNow)
+        val task = (result as Outcome.Ok).value
+        assertTrue(opsRepository.moveTask("other-farm", task.id, FarmRecordStatus.IN_PROGRESS) is Outcome.Rejected)
+        assertTrue(opsRepository.moveTask(farmId, task.id, FarmRecordStatus.IN_PROGRESS) is Outcome.Ok)
+        assertEquals(task.id, database.reminderDao().findDueReminders(fakeNow).single().id)
+        assertTrue(opsRepository.postponeTask(farmId, task.id) is Outcome.Ok)
+        val moved = database.reminderDao().findById(task.id)
+        assertEquals(FarmRecordStatus.IN_PROGRESS, moved?.status)
+        assertEquals(fakeNow + 3_600_000L, moved?.dueAt)
+        assertTrue(database.reminderDao().findDueReminders(fakeNow).isEmpty())
+        assertTrue(opsRepository.moveTask(farmId, task.id, FarmRecordStatus.DONE) is Outcome.Ok)
+        assertTrue(opsRepository.postponeTask(farmId, task.id) is Outcome.Rejected)
     }
 
     @Test

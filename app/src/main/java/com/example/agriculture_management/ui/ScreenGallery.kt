@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.tooling.preview.PreviewParameterProvider
+import com.example.agriculture_management.core.Outcome
 import com.example.agriculture_management.data.local.dao.CategoryExpenseTotal
 import com.example.agriculture_management.data.local.dao.CropHarvestTotal
 import com.example.agriculture_management.data.local.dao.CropRevenueTotal
@@ -27,8 +28,8 @@ class FarmScreenPreviewProvider : PreviewParameterProvider<Screen> {
     override val values = Screen.entries.asSequence()
 }
 
-/** Open this file in Android Studio's Split/Design mode for all 20 reference screens. */
-@Preview(name = "Nông Sản Xanh · 20 màn hình", showBackground = true, widthDp = 393, heightDp = 852)
+/** Open this file in Android Studio's Split/Design mode to preview the app screens. */
+@Preview(name = "Nông Sản Xanh", showBackground = true, widthDp = 393, heightDp = 852)
 @Composable
 fun FarmScreenPreview(@PreviewParameter(FarmScreenPreviewProvider::class) screen: Screen) {
     val context=LocalContext.current
@@ -37,8 +38,7 @@ fun FarmScreenPreview(@PreviewParameter(FarmScreenPreviewProvider::class) screen
 }
 
 @Composable
-fun ScreenGallery(screen: Screen,state: FarmState) {
-    val mainTabs = remember { setOf(Screen.Home, Screen.Lands, Screen.Report, Screen.Profile) }
+fun ScreenGallery(screen: Screen, state: FarmState) {
     val previewPlantings = remember {
         listOf(
             PlantingSummary("pl-1", "1", "crop-1", "Rau cải", 45000L, "2026-11-25", "2027-01-10", "ACTIVE"),
@@ -65,30 +65,60 @@ fun ScreenGallery(screen: Screen,state: FarmState) {
     @Composable
     fun ScreenContent() {
         when (screen) {
-            Screen.Splash -> SplashScreen {}
+            Screen.Splash -> FieldWelcome(next = {}, toggleAppearance = {})
             Screen.Onboarding -> OnboardingScreen {}
             Screen.Login -> LoginScreen {}
-            Screen.Home -> HomeScreen(
-                state = state,
+            Screen.Home -> ReferenceHome(
                 go = {},
                 detail = {},
                 lands = state.lands,
                 displayName = "Nguyễn Văn An",
-                farmName = "Nông trại Xanh Đà Lạt",
-                cropsCount = previewCrops.size,
+                cropPhotos = emptyMap(),
                 report = previewReport,
-                recentLogs = state.logs,
-                plantings = previewPlantings
+                logs = state.logs,
+                plantings = previewPlantings,
+                stock = state.products.sumOf { it.quantity },
+                reminders = state.reminders.count { !it.done },
+                record = {}
             )
-            Screen.Lands -> LandListScreen(
-                state = state,
-                back = {},
-                add = {},
-                detail = {},
+            Screen.Lands -> ReferenceLands(
                 lands = state.lands,
-                plantings = previewPlantings
+                archived = emptyList(),
+                plantings = previewPlantings,
+                history = emptyList(),
+                detail = {},
+                restore = {},
+                newLand = {},
+                newPlanting = {},
+                crops = {}
             )
-            Screen.LandDetail -> LandDetailScreen(state.lands.first(), state, {}, {}, {})
+            Screen.LandDetail -> {
+                val land = state.lands.firstOrNull()
+                if (land == null) {
+                    EmptyScreen({}, {})
+                } else {
+                    FieldMonitorScreen(
+                        land = land,
+                        planting = previewPlantings.firstOrNull { it.plotId == land.id },
+                        surveys = emptyList(),
+                        activities = emptyList(),
+                        tasks = emptyList(),
+                        saving = false,
+                        back = {},
+                        manage = {},
+                        editPhoto = {},
+                        startPlanting = {},
+                        openLogs = {},
+                        saveSurvey = { _, _, _, _ -> Outcome.Ok(Unit) },
+                        deleteSurvey = {},
+                        water = { _, _, _ -> },
+                        addTask = { _, _, _ -> },
+                        moveTask = { _, _ -> },
+                        postpone = {}
+                    )
+                }
+            }
+            Screen.LandManagement -> LandDetailScreen(state.lands.first(), state, {}, {}, {})
             Screen.AddLand -> AddLandScreen(null, {}, {})
             Screen.Crops -> CropsScreen(
                 crops = previewCrops,
@@ -100,7 +130,17 @@ fun ScreenGallery(screen: Screen,state: FarmState) {
             Screen.AddPlanting -> AddPlantingScreen(state.lands, previewCrops, previewPlantings, "1", {}, save = {})
             Screen.QuickAction -> QuickActionScreen({}, {}, {})
             Screen.Logs -> LogsScreen(state, {}, add = {})
-            Screen.Report -> ReportScreen(back = {})
+            Screen.Report -> ReportScreen()
+            Screen.FarmWork -> FarmWorkScreen(
+                tasks = emptyList(),
+                logs = emptyList(),
+                report = previewReport,
+                saving = false,
+                back = {},
+                openReminders = {},
+                openReport = {},
+                move = { _, _ -> }
+            )
             Screen.Inventory -> InventoryScreen(state, {})
             Screen.Reminders -> RemindersScreen(state, {})
             Screen.Settings -> SettingsScreen(state, {}, {}, {})
@@ -118,9 +158,9 @@ fun ScreenGallery(screen: Screen,state: FarmState) {
         }
     }
 
-    if (screen in mainTabs) {
+    if (screen.showsFarmBottomNav) {
         Scaffold(
-            containerColor = Cream,
+            containerColor = FarmColors.background,
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = { FarmBottomNavBar(currentScreen = screen, onNavigate = {}, onQuickAdd = {}) }
         ) { padding ->
