@@ -6,13 +6,13 @@ Schema này ánh xạ từ `erd.mmd` vào SQLite trên Android. Room tạo các 
 
 | Room entity | SQLite table | Khóa chính | Quan hệ chính |
 |---|---|---|---|
-| `UserEntity` | `app_users` | `id` | Người dùng sở hữu Farm |
+| `UserEntity` | `app_users` | `id` | Người dùng (`email`, `phone`, `passwordHash`) sở hữu Farm |
 | `FarmEntity` | `farms` | `id` | `ownerId → app_users.id` |
-| `LandPlotEntity` | `plots` | `id` | `farmId → farms.id` |
-| `CropEntity` | `crops` | `id` | `farmId → farms.id` |
-| `PlantingEntity` | `plantings` | `id` | `plotId`, `cropId` |
-| `ActivityEntity` | `activities` | `id` | `plantingId` |
-| `HarvestEntity` | `harvests` | `id` | `plantingId` |
+| `LandPlotEntity` | `plots` | `id` | `farmId → farms.id`, hỗ trợ `photoUri` & `archived` |
+| `CropEntity` | `crops` | `id` | `farmId → farms.id`, có `variety`, `growthDays`, `note`, `photoUri`, `archived` |
+| `PlantingEntity` | `plantings` | `id` | `plotId`, `cropId` (`PLANNED`/`ACTIVE`/`COMPLETED`/`CANCELLED`) |
+| `ActivityEntity` | `activities` | `id` | `plantingId`, hỗ trợ đính kèm `photoUri` |
+| `HarvestEntity` | `harvests` | `id` | `plantingId`, hỗ trợ đính kèm `photoUri` |
 | `StockLotEntity` | `stock_lots` | `id` | `farmId`, `cropId`, `harvestId` |
 | `StockMovementEntity` | `stock_movements` | `id` | `lotId`, tùy chọn `saleItemId` |
 | `SaleEntity` | `sales` | `id` | `farmId` |
@@ -41,4 +41,4 @@ SQLite/Room giữ khóa ngoại, nhưng không tự biết mọi quy tắc nghi�
 6. SaleItem chỉ dùng lot thuộc cùng Farm với Sale.
 7. `lineTotalVnd` và `totalVnd` phải được tính lại trong transaction.
 
-Database được khai báo trong `data/local/database/FarmDatabase.kt`; tạo singleton bằng `FarmDatabaseProvider.get(context)`. Thửa đất và vụ trồng kết nối Room qua `LandPlotRepository`, `PlantingRepository` và `LandPlotViewModel`, được lắp ghép trong `ui/GreenFarmApp.kt`. `CropDao` đọc danh mục cây; `PlantingDao` lưu vụ và phát danh sách qua Flow. Nhật ký và kho vẫn dùng `FarmState`; báo cáo còn là dữ liệu mẫu. Sao lưu JSON hiện chưa bao gồm Room.
+Database được khai báo trong `data/local/database/FarmDatabase.kt` (**version 5**, bật `exportSchema = true` xuất `2.json` → `5.json` tại `app/schemas/`, kèm `MIGRATION_2_3`, `MIGRATION_3_4`, `MIGRATION_4_5`); khởi tạo singleton qua `FarmDatabaseProvider.get(context)`. Toàn bộ 13 bảng đã được nối với 10 DAO (`UserDao`, `FarmDao`, `LandPlotDao`, `CropDao`, `PlantingDao`, `ActivityDao`, `HarvestAndInventoryDao`, `FinanceDao`, `ReminderDao`, `ReportDao`) và các Repository (`AuthRepository`, `LandPlotRepository`, `PlantingRepository`, `FarmOperationsRepository`, `FarmBackupManager` sao lưu/khôi phục JSON 13 bảng có xác thực `schemaVersion` và `SHA-256 checksum`), kết nối lên Compose UI qua `AuthViewModel`, `LandPlotViewModel`, `FarmOperationsViewModel` trong `ui/GreenFarmApp.kt`.

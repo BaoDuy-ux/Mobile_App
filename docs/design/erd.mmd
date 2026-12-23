@@ -23,7 +23,8 @@ erDiagram
         uuid id PK
         string email UK
         string display_name
-        string password_hash "server only"
+        string phone
+        string password_hash "SHA-256 + salt"
         string status
     }
     FARM {
@@ -48,6 +49,9 @@ erDiagram
         uuid farm_id FK
         string name
         string variety "nullable"
+        integer growth_days "nullable"
+        string note
+        string photo_uri "nullable"
         datetime archived_at "nullable"
     }
     PLANTING {
@@ -64,10 +68,11 @@ erDiagram
     ACTIVITY {
         uuid id PK
         uuid planting_id FK
-        string type "WATER FERTILIZE SPRAY NOTE"
+        string type "WATER FERTILIZE SPRAY CARE"
         string title
         datetime performed_at
         string note
+        string photo_uri "nullable"
     }
     HARVEST {
         uuid id PK
@@ -75,6 +80,7 @@ erDiagram
         decimal quantity_kg
         datetime harvested_at
         string note
+        string photo_uri "nullable"
     }
     STOCK_LOT {
         uuid id PK
