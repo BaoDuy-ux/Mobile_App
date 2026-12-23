@@ -38,7 +38,8 @@ fun SettingsScreen(
     back: () -> Unit,
     go: (Screen) -> Unit,
     message: (String) -> Unit,
-    operationsViewModel: FarmOperationsViewModel? = null
+    operationsViewModel: FarmOperationsViewModel? = null,
+    onAppearanceChange: ((Boolean) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val versionName = remember(context) {
@@ -62,6 +63,14 @@ fun SettingsScreen(
             MenuRow(Icons.Outlined.Straighten, "Đơn vị hiển thị", "kg, m², VNĐ") {
                 info = "Ứng dụng sử dụng kilôgam (kg), mét vuông (m²) và Việt Nam đồng (VNĐ)."
             }; HorizontalDivider(color = Line)
+            if (onAppearanceChange != null) {
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.DarkMode, null, tint = Forest, modifier = Modifier.size(21.dp))
+                    Text("Giao diện tối", Modifier.weight(1f).padding(start = 13.dp), fontSize = 14.sp)
+                    Switch(checked = FarmColors.dark, onCheckedChange = onAppearanceChange)
+                }
+                HorizontalDivider(color = Line)
+            }
             MenuRow(Icons.Outlined.Language, "Ngôn ngữ", "Tiếng Việt") {
                 info = "Ứng dụng hỗ trợ Tiếng Việt."
             }; HorizontalDivider(color = Line)
@@ -189,7 +198,7 @@ fun BackupScreen(
                     }.isSuccess
                     if (written) {
                         state.recordBackupDate()
-                        message("Đã tạo bản sao lưu 13 bảng trên thiết bị")
+                        message("Đã tạo bản sao lưu trên thiết bị")
                     } else {
                         message("Không thể lưu bản sao lưu cục bộ")
                     }

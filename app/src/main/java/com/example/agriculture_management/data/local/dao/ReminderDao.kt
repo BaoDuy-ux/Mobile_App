@@ -42,7 +42,7 @@ interface ReminderDao {
     @Query(
         """
         SELECT * FROM reminders
-        WHERE status = 'PENDING' AND dueAt <= :deadlineMillis
+        WHERE status IN ('PENDING', 'IN_PROGRESS', 'IN_REVIEW') AND dueAt <= :deadlineMillis
         ORDER BY dueAt ASC
         """
     )
@@ -87,6 +87,20 @@ interface ReminderDao {
         completedAt: Long?,
         updatedAt: Long
     )
+
+    @Query("""
+        UPDATE reminders SET status = :status,
+          completedAt = CASE WHEN :status = 'DONE' THEN COALESCE(completedAt, :completedAt) ELSE NULL END,
+          updatedAt = :updatedAt
+        WHERE id = :reminderId AND farmId = :farmId AND status != 'CANCELLED'
+    """)
+    suspend fun moveTask(farmId: String, reminderId: String, status: String, completedAt: Long?, updatedAt: Long): Int
+
+    @Query("""
+        UPDATE reminders SET dueAt = MAX(dueAt, :now) + 3600000, updatedAt = :now
+        WHERE id = :reminderId AND farmId = :farmId AND status IN ('PENDING', 'IN_PROGRESS', 'IN_REVIEW')
+    """)
+    suspend fun postponeOneHour(farmId: String, reminderId: String, now: Long): Int
 
     @Query("DELETE FROM reminders WHERE id = :reminderId")
     suspend fun deleteById(reminderId: String)

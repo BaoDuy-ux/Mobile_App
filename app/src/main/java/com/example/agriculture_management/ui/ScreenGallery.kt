@@ -27,9 +27,9 @@ fun ScreenGallery(screen: Screen,state: FarmState) {
         Screen.Splash -> SplashScreen {}
         Screen.Onboarding -> OnboardingScreen {}
         Screen.Login -> LoginScreen {}
-        Screen.Home -> HomeScreen(state,{},{})
-        Screen.Lands -> LandListScreen(state,{},{},{})
-        Screen.LandDetail -> LandDetailScreen(state.lands.first(),state,{},{},{})
+        Screen.Home -> ReferenceHome(state.name, state.lands, emptyList(), emptyMap(), com.example.agriculture_management.data.local.dao.FarmReportSummary(), state.products.sumOf { it.quantity }, state.logs, state.reminders.size, {}, {}, {})
+        Screen.Lands -> ReferenceLands(state.lands, emptyList(), emptyList(), emptyList(), {}, {}, {}, {}, {})
+        Screen.LandDetail, Screen.LandManagement -> LandDetailScreen(state.lands.first(),state,{},{},{})
         Screen.AddLand -> AddLandScreen(null,{},{})
         Screen.Crops -> CropsScreen(cropNames.map { com.example.agriculture_management.domain.model.CropOption(it, "preview", it) }, back = {}, onCreateCrop = { _, _, _, _, _ -> }, onUpdateCrop = { _, _, _, _, _, _ -> }, onArchiveCrop = {})
         Screen.AddPlanting -> AddPlantingScreen(state.lands,
@@ -37,7 +37,12 @@ fun ScreenGallery(screen: Screen,state: FarmState) {
             emptyList(), "1", {}, save = {})
         Screen.QuickAction -> QuickActionScreen({},{},{})
         Screen.Logs -> LogsScreen(state, {}, add = {})
-        Screen.Report -> ReportScreen(back = {})
+        Screen.Report -> ReportScreen()
+        Screen.FarmWork -> FarmWorkScreen(
+            emptyList(), emptyList(),
+            com.example.agriculture_management.data.local.dao.FarmReportSummary(),
+            false, {}, {}, {}, { _, _ -> }
+        )
         Screen.Inventory -> InventoryScreen(state,{})
         Screen.Reminders -> RemindersScreen(state,{})
         Screen.Settings -> SettingsScreen(state,{},{},{})

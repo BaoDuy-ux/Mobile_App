@@ -1,0 +1,6 @@
+Photo: Aerial view of agricultural fields in Punjab, India
+Photographer: DP Singh Bhullar (Bhullargraphic)
+Source: https://commons.wikimedia.org/wiki/File:Aerial_view_of_agricultural_fields_in_Punjab,_India.jpg
+License for this photo: Creative Commons Attribution-ShareAlike 4.0 International
+https://creativecommons.org/licenses/by-sa/4.0/
+Changes: resized to 1600 pixels wide and encoded as WebP. The Android viewer projects the photo and displays a separate survey data layer.

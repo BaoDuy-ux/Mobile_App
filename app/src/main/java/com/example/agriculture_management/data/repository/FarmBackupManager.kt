@@ -24,7 +24,7 @@ import org.json.JSONObject
 import java.security.MessageDigest
 
 /**
- * Handles deterministic 13-table JSON export with SHA-256 integrity checksum
+ * Handles deterministic JSON export with SHA-256 integrity checksum
  * and validated transactional restore in strict foreign-key order.
  */
 class FarmBackupManager(
@@ -102,6 +102,7 @@ class FarmBackupManager(
                     put("id", a.id); put("plantingId", a.plantingId); put("type", a.type)
                     put("title", a.title); put("performedAt", a.performedAt)
                     put("note", a.note); put("photoUri", a.photoUri); put("createdAt", a.createdAt)
+                    put("irrigationMinutes", a.irrigationMinutes)
                 })
             }
         })
@@ -169,6 +170,19 @@ class FarmBackupManager(
             }
         })
 
+        root.put("field_surveys", JSONArray().apply {
+            for (survey in database.fieldSurveyDao().listAll()) {
+                put(JSONObject().apply {
+                    put("id", survey.id)
+                    put("plotId", survey.plotId)
+                    put("zones", survey.zones)
+                    put("note", survey.note)
+                    put("estimatedKg", survey.estimatedKg)
+                    put("observedAt", survey.observedAt)
+                    put("moistureZones", survey.moistureZones)
+                })
+            }
+        })
         root.put("checksumAlgorithm", CHECKSUM_ALGORITHM)
         root.put("checksum", computeTablesChecksum(root))
 
@@ -221,6 +235,7 @@ class FarmBackupManager(
                 parsed.stockMovements.forEach { inventoryDao.insertStockMovement(it) }
                 parsed.expenses.forEach { financeDao.insertExpense(it) }
                 parsed.reminders.forEach { reminderDao.insert(it) }
+                parsed.fieldSurveys.forEach { database.fieldSurveyDao().upsert(it) }
             }
             Outcome.Ok(Unit)
         } catch (e: CancellationException) {
@@ -243,7 +258,8 @@ class FarmBackupManager(
         val saleItems: List<SaleItemEntity>,
         val stockMovements: List<StockMovementEntity>,
         val expenses: List<ExpenseEntity>,
-        val reminders: List<ReminderEntity>
+        val reminders: List<ReminderEntity>,
+        val fieldSurveys: List<com.example.agriculture_management.data.local.entity.FieldSurveyEntity>
     )
 
     private fun parseBackupPayload(root: JSONObject, now: Long): ParsedBackup {
@@ -328,7 +344,8 @@ class FarmBackupManager(
                     performedAt = o.getLong("performedAt"),
                     note = o.optString("note", ""),
                     photoUri = o.optString("photoUri").takeIf { it.isNotEmpty() && !o.isNull("photoUri") },
-                    createdAt = o.optLong("createdAt", now)
+                    createdAt = o.optLong("createdAt", now),
+                    irrigationMinutes = if (o.isNull("irrigationMinutes")) null else o.getInt("irrigationMinutes")
                 )
             },
             harvests = parseArray("harvests") { o ->
@@ -400,6 +417,17 @@ class FarmBackupManager(
                     createdAt = o.optLong("createdAt", now)
                 )
             },
+            fieldSurveys = parseArray("field_surveys") { o ->
+                com.example.agriculture_management.data.local.entity.FieldSurveyEntity(
+                    id = o.getString("id"),
+                    plotId = o.getString("plotId"),
+                    zones = o.getString("zones"),
+                    note = o.optString("note"),
+                    estimatedKg = if (o.isNull("estimatedKg")) null else o.getLong("estimatedKg"),
+                    observedAt = o.getLong("observedAt"),
+                    moistureZones = if (o.isNull("moistureZones")) null else o.getString("moistureZones")
+                )
+            },
             reminders = parseArray("reminders") { o ->
                 ReminderEntity(
                     id = o.getString("id"),
@@ -417,7 +445,7 @@ class FarmBackupManager(
     }
 
     companion object {
-        const val SUPPORTED_SCHEMA_VERSION = 5
+        const val SUPPORTED_SCHEMA_VERSION = 7
         const val CHECKSUM_ALGORITHM = "SHA-256"
 
         val TABLE_KEYS = listOf(
@@ -433,12 +461,15 @@ class FarmBackupManager(
             "sale_items",
             "stock_movements",
             "expenses",
-            "reminders"
+            "reminders",
+            "field_surveys"
         )
 
         fun computeTablesChecksum(root: JSONObject): String {
             val digest = MessageDigest.getInstance(CHECKSUM_ALGORITHM)
             for (tableKey in TABLE_KEYS) {
+                // A backup created before schema 6 did not include this table in its digest.
+                if (tableKey == "field_surveys" && !root.has(tableKey)) continue
                 val arr = root.optJSONArray(tableKey) ?: JSONArray()
                 digest.update(tableKey.toByteArray(Charsets.UTF_8))
                 digest.update('='.code.toByte())

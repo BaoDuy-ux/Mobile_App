@@ -3,7 +3,7 @@
 > **Repository:** `https://github.com/BaoDuy-ux/Mobile_App`  
 > **Nền tảng:** Android (Kotlin 2.0.21 · Jetpack Compose · Room 2.7.0 · KSP · WorkManager 2.10.0)  
 > **Cấu hình SDK:** `minSdk = 26` · `compileSdk = 36` · `targetSdk = 36` · `Java 21 (CI) / Java 11 bytecode` · `Gradle 8.13` · `AGP 8.12.3`  
-> **Phiên bản ứng dụng:** `v1.2.0` (`versionCode = 3`) · **Room Schema:** `v4` (`13 bảng`)  
+> **Phiên bản ứng dụng:** `v1.2.0` (`versionCode = 3`) · **Room Schema:** `v7` (`14 bảng`)\
 > **Nhóm thực hiện (3 thành viên):** **Duy** (`BaoDuy-ux`) · **Thiện** (`Đặng Trần Thiện`) · **Minh**  
 > **Cập nhật lần cuối:** 2026-12-09 (hoàn thiện refactor S3-02, S3-05, mở rộng test & chuẩn bị đóng gói `v1.2.0`)
 
@@ -12,11 +12,13 @@
 ## 1. Tổng quan hiện trạng đồ án
 
 ### 1.1. Tóm tắt đã hoàn thiện
+- **Theo dõi thửa đất và điều phối:** Giao diện sáng/tối dùng chung nội dung. Ảnh thửa đất có góc nhìn 3D, ranh giới 9 khu và lớp màu theo số đo của từng khu. Bảng điều phối dùng dữ liệu nhắc việc và nhật ký tưới để hiển thị tiến độ và thời lượng tưới.
+- **Nâng cấp Room và sao lưu:** Migration `5 → 6 → 7` bổ sung khảo sát thửa đất, độ ẩm theo khu và thời lượng tưới. Sao lưu v7 chứa 14 bảng và đọc được bản sao lưu cũ.
 - **Giao diện (UI):** Hoàn thiện 19+ màn hình Jetpack Compose (`ui/*`) gồm thêm màn hình quản lý **Loại cây trồng (`CropsScreen`)** độc lập, hỗ trợ chọn/chụp ảnh nội bộ cho cây trồng & thửa đất, đầy đủ trạng thái rỗng, hộp thoại xác nhận, xoay màn hình (`rememberSaveable`), che mật khẩu và `ScreenGallery.kt`.
 - **Thiết kế & Tài liệu:** Hoàn thiện `docs/PROJECT-STRUCTURE.md`, sơ đồ ERD 13 bảng (`docs/design/erd.mmd`), Class Diagram (`docs/design/class-diagram.mmd`), `docs/design/DATABASE-API-DESIGN.md`, `docs/design/SQLITE-ROOM-SCHEMA.md`, `README-UI.md` và bộ báo cáo hoàn thiện từng đợt trong `docs/reports/`.
-- **Tầng dữ liệu Room (`v4`, 13 Entity):** Đầy đủ 13 bảng với `MIGRATION_2_3`, `MIGRATION_3_4`, xuất schema `2.json` → `4.json` tại `app/schemas/`. Toàn bộ `FarmFullDataLayer.kt` đã được tách gọn thành 5 DAO trong `data/local/dao/*` (`ActivityDao`, `HarvestAndInventoryDao`, `FinanceDao`, `ReminderDao`, `ReportDao`) và 3 lớp trong `data/repository/*` (`FarmRecordStatus`, `FarmBackupManager`, `FarmOperationsRepository`).
-- **Nghiệp vụ 100% dữ liệu thật:** Xác thực người dùng cục bộ (`AuthRepository`, SHA-256 + salt, cô lập dữ liệu theo nông trại), Thửa đất (ẩn/khôi phục), Cây trồng (ảnh bắt buộc khi tạo mới, ẩn/khôi phục), Vụ trồng (`PLANNED → ACTIVE → COMPLETED/CANCELLED`), Chăm sóc (sửa/xóa), Thu hoạch + Kho theo lô FIFO (`OPENING_IN`/`ADJUST_IN`/`ADJUST_OUT`), Bán hàng + Chi phí + Hủy phiếu hoàn kho (`SALE_VOID_IN`/`VOID`), Nhắc việc + WorkManager (tự hủy lập lịch khi tắt thông báo), Báo cáo biểu đồ thật, Xuất CSV/PDF từ Room, Sao lưu/Khôi phục JSON 13 bảng có **SHA-256 checksum & validate `schemaVersion`**.
-- **Kiểm thử & CI/CD:** 42 JVM Unit Tests (Robolectric + Room in-memory) + JaCoCo Coverage + 17 Android Instrumented Tests + 3 GitHub Actions workflows (`android-ci.yml`, `android-instrumented-tests.yml`, `android-cd.yml`) + skill `check-code`.
+- **Tầng dữ liệu Room:** Schema và lịch sử migration từ v2 đến v7 nằm trong `app/schemas/` và `FarmDatabase.kt`. Các DAO quản lý nhật ký, thu hoạch, kho, tài chính, nhắc việc, báo cáo và khảo sát thửa đất.
+- **Nghiệp vụ lưu trên Room:** Xác thực người dùng cục bộ (`AuthRepository`, cô lập dữ liệu theo nông trại), Thửa đất (ẩn/khôi phục), Cây trồng (ảnh khi tạo mới, ẩn/khôi phục), Vụ trồng (`PLANNED → ACTIVE → COMPLETED/CANCELLED`), Chăm sóc, Thu hoạch + Kho theo lô FIFO, Bán hàng + Chi phí + Hủy phiếu hoàn kho, Nhắc việc + WorkManager, Báo cáo, Xuất CSV/PDF và Sao lưu/Khôi phục JSON.
+- **Kiểm thử & CI/CD:** 52 JVM Unit Tests (Robolectric + Room in-memory), JaCoCo, Android Instrumented Tests, 3 GitHub Actions workflows (`android-ci.yml`, `android-instrumented-tests.yml`, `android-cd.yml`) và skill `check-code`.
 
 ### 1.2. Cảnh báo khẩn cấp (P0) — Đã xử lý triệt để
 Toàn bộ 4 lỗi biên dịch P0 ban đầu (`nowEpochMs`, `collectAsState`, `Text(...)`, `toggleReminder`) đã được khắc phục từ Sprint 1 và được khóa chặt bằng bộ kiểm tra tĩnh trong `.agents/skills/check-code/`.
@@ -37,9 +39,9 @@ Toàn bộ 4 lỗi biên dịch P0 ban đầu (`nowEpochMs`, `collectAsState`, `
 | 6 | **Bán hàng & Chi phí (`Sale` / `Expense`)** | `FinanceDao`, `recordSaleFifo`, `voidSaleAndRestoreStock`, `voidExpense` | Hoàn thành | 100% | **Thiện** | Hủy bán hoàn kho `SALE_VOID_IN` đúng 1 lần; chuẩn `POSTED`/`VOID` |
 | 7 | **Nhắc việc & Thông báo (`Reminder` + WorkManager)** | `ReminderDao`, sửa/xóa nhắc việc, `POST_NOTIFICATIONS`, bật/tắt & hủy Worker | Hoàn thành | 100% | **Thiện** | Parse đúng ngày `dd/MM/yyyy`, tự hủy lịch WorkManager khi tắt công tắc |
 | 8 | **Báo cáo & Trang chủ (`Report` / `Home`)** | `ReportDao`, `FarmReportSummary`, `ReportScreen`, `HomeScreen` | Hoàn thành | 100% | **Minh** & **Duy** | 100% KPI & biểu đồ cột/tròn tính từ Room theo kỳ động |
-| 9 | **Sao lưu, Khôi phục & Xuất file (JSON/CSV/PDF)** | `FarmBackupManager` (13 bảng + SHA-256 checksum), lưu bản cục bộ bền vững, CSV/PDF | Hoàn thành | 100% | **Thiện** & **Minh** | Đã tách khỏi `FarmFullDataLayer.kt`, kiểm tra checksum & `schemaVersion` trước transaction |
+| 9 | **Sao lưu, Khôi phục & Xuất file (JSON/CSV/PDF)** | `FarmBackupManager` (14 bảng + SHA-256 checksum), lưu bản cục bộ bền vững, CSV/PDF | Hoàn thành | 100% | **Thiện** & **Minh** | Đã tách khỏi `FarmFullDataLayer.kt`, kiểm tra checksum & `schemaVersion` trước transaction |
 | 10 | **Tài khoản & Hồ sơ (`Auth` / `Profile` / `Settings`)** | `AuthRepository`, `AuthViewModel`, sửa hồ sơ & nông trại, đổi/đặt lại mật khẩu | Hoàn thành | 100% | **Minh** & **Duy** | Lưu SHA-256 + salt trên Room, che mật khẩu, phiên độc lập theo nông trại |
-| 11 | **Kiểm thử tự động & CI/CD** | 42 JVM Unit Tests, JaCoCo, 17 Instrumented Tests, CI/CD & Emulator workflow | Gần hoàn tất | 90% | **Minh** (QA) & cả nhóm | Chạy Emulator CI trên PR; còn bước tạo tag `v1.2.0` & kiểm thử máy thật |
+| 11 | **Kiểm thử tự động & CI/CD** | 52 JVM Unit Tests, JaCoCo, Android Instrumented Tests, CI/CD & Emulator workflow | Gần hoàn tất | 90% | **Minh** (QA) & cả nhóm | Chạy Emulator CI trên PR và kiểm thử trên máy thật |
 
 ---
 

@@ -124,6 +124,11 @@ class FarmOperationsViewModel(
         }
     }
 
+    fun recordIrrigation(plantingId: String, minutes: Int, note: String, onSuccess: () -> Unit = {}) =
+        executeMutation(onSuccess) {
+            repository.recordCareActivity(plantingId, "WATER", "Đã tưới nước", note, irrigationMinutes = minutes)
+        }
+
     fun recordHarvest(
         plantingId: String,
         cropId: String,
@@ -272,6 +277,14 @@ class FarmOperationsViewModel(
         viewModelScope.launch {
             repository.toggleReminderCompleted(reminderId, completed)
         }
+    }
+
+    fun moveTask(reminderId: String, status: String) = executeMutation({}) {
+        repository.moveTask(farmId, reminderId, status)
+    }
+
+    fun postponeTask(reminderId: String, onSuccess: () -> Unit = {}) = executeMutation(onSuccess) {
+        repository.postponeTask(farmId, reminderId)
     }
 
     fun updateReminder(

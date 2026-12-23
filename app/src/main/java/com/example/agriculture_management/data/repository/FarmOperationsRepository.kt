@@ -81,7 +81,7 @@ class FarmOperationsRepository(
             reportDao.observeMonthlyHarvest(farmId)
         ) { args -> args }
 
-        return combine(kpiFlow, breakdownFlow) { (rev, exp, harv), breakdowns ->
+        return combine(kpiFlow, breakdownFlow, reportDao.observeMonthlyStockChanges(farmId)) { (rev, exp, harv), breakdowns, stockChanges ->
             @Suppress("UNCHECKED_CAST")
             FarmReportSummary(
                 totalRevenueVnd = rev,
@@ -92,7 +92,8 @@ class FarmOperationsRepository(
                 revenueByCrop = breakdowns[2] as List<CropRevenueTotal>,
                 monthlyRevenue = breakdowns[3] as List<MonthlyFinanceRow>,
                 monthlyExpense = breakdowns[4] as List<MonthlyFinanceRow>,
-                monthlyHarvest = breakdowns[5] as List<MonthlyHarvestRow>
+                monthlyHarvest = breakdowns[5] as List<MonthlyHarvestRow>,
+                monthlyStockChanges = stockChanges
             )
         }
     }
@@ -103,10 +104,14 @@ class FarmOperationsRepository(
         title: String,
         note: String,
         performedAt: Long = clock.nowEpochMs(),
-        photoUri: String? = null
+        photoUri: String? = null,
+        irrigationMinutes: Int? = null
     ): Outcome<ActivityEntity> {
         if (title.isBlank()) {
             return Outcome.Rejected(listOf("Tiêu đề công việc không được để trống"))
+        }
+        if (irrigationMinutes != null && (type != "WATER" || irrigationMinutes !in 1..1440)) {
+            return Outcome.Rejected(listOf("Thời lượng tưới phải từ 1 đến 1.440 phút."))
         }
         val now = clock.nowEpochMs()
         val entity = ActivityEntity(
@@ -117,7 +122,8 @@ class FarmOperationsRepository(
             performedAt = performedAt,
             note = note.trim(),
             photoUri = photoUri?.trim()?.ifBlank { null },
-            createdAt = now
+            createdAt = now,
+            irrigationMinutes = irrigationMinutes
         )
         activityDao.insert(entity)
         return Outcome.Ok(entity)
@@ -479,6 +485,20 @@ class FarmOperationsRepository(
             updatedAt = now
         )
     }
+
+    suspend fun moveTask(farmId: String, reminderId: String, status: String): Outcome<Unit> {
+        if (!FarmRecordStatus.isOpenReminder(status) && status != FarmRecordStatus.DONE) {
+            return Outcome.Rejected(listOf("Trạng thái công việc không hợp lệ."))
+        }
+        val now = clock.nowEpochMs()
+        val completedAt = now.takeIf { status == FarmRecordStatus.DONE }
+        return if (reminderDao.moveTask(farmId, reminderId, status, completedAt, now) == 1) Outcome.Ok(Unit)
+        else Outcome.Rejected(listOf("Không tìm thấy công việc trong nông trại này."))
+    }
+
+    suspend fun postponeTask(farmId: String, reminderId: String): Outcome<Unit> =
+        if (reminderDao.postponeOneHour(farmId, reminderId, clock.nowEpochMs()) == 1) Outcome.Ok(Unit)
+        else Outcome.Rejected(listOf("Công việc không còn chờ thực hiện."))
 
     suspend fun updateReminder(
         reminderId: String,

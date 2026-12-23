@@ -74,7 +74,7 @@ fun CropsScreen(
                             .fillMaxWidth()
                             .padding(bottom = 12.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(Color.White)
+                            .background(FarmColors.surface)
                             .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -118,7 +118,7 @@ fun CropsScreen(
                         .fillMaxWidth()
                         .padding(bottom = 12.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Color.White)
+                        .background(FarmColors.surface)
                         .clickable(enabled = !saving) {
                             editingId = crop.id
                             showForm = true
