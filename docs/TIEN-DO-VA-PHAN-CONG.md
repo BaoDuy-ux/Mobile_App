@@ -3,22 +3,21 @@
 > **Repository:** `https://github.com/BaoDuy-ux/Mobile_App`  
 > **Nền tảng:** Android (Kotlin 2.0.21 · Jetpack Compose · Room 2.7.0 · KSP · WorkManager 2.10.0)  
 > **Cấu hình SDK:** `minSdk = 26` · `compileSdk = 36` · `targetSdk = 36` · `Java 21 (CI) / Java 11 bytecode` · `Gradle 8.13` · `AGP 8.12.3`  
-> **Phiên bản ứng dụng:** `v1.2.0` (`versionCode = 3`) · **Room Schema:** `v7` (`14 bảng`)\
+> **Phiên bản ứng dụng:** `v1.3.0` (`versionCode = 4`) · **Room Schema:** `v7` (`14 bảng`)\
 > **Nhóm thực hiện (3 thành viên):** **Duy** (`BaoDuy-ux`) · **Thiện** (`Đặng Trần Thiện`) · **Minh**  
-> **Cập nhật lần cuối:** 2026-12-09 (hoàn thiện refactor S3-02, S3-05, mở rộng test & chuẩn bị đóng gói `v1.2.0`)
+> **Cập nhật lần cuối:** 2026-12-23 (đồng bộ tài liệu bản `v1.3.0` với giao diện theo dõi thửa đất và Room `v7`)
 
 ---
 
 ## 1. Tổng quan hiện trạng đồ án
 
 ### 1.1. Tóm tắt đã hoàn thiện
-- **Theo dõi thửa đất và điều phối:** Giao diện sáng/tối dùng chung nội dung. Ảnh thửa đất có góc nhìn 3D, ranh giới 9 khu và lớp màu theo số đo của từng khu. Bảng điều phối dùng dữ liệu nhắc việc và nhật ký tưới để hiển thị tiến độ và thời lượng tưới.
-- **Nâng cấp Room và sao lưu:** Migration `5 → 6 → 7` bổ sung khảo sát thửa đất, độ ẩm theo khu và thời lượng tưới. Sao lưu v7 chứa 14 bảng và đọc được bản sao lưu cũ.
-- **Giao diện (UI):** Hoàn thiện 19+ màn hình Jetpack Compose (`ui/*`) gồm thêm màn hình quản lý **Loại cây trồng (`CropsScreen`)** độc lập, hỗ trợ chọn/chụp ảnh nội bộ cho cây trồng & thửa đất, đầy đủ trạng thái rỗng, hộp thoại xác nhận, xoay màn hình (`rememberSaveable`), che mật khẩu và `ScreenGallery.kt`.
-- **Thiết kế & Tài liệu:** Hoàn thiện `docs/PROJECT-STRUCTURE.md`, sơ đồ ERD 13 bảng (`docs/design/erd.mmd`), Class Diagram (`docs/design/class-diagram.mmd`), `docs/design/DATABASE-API-DESIGN.md`, `docs/design/SQLITE-ROOM-SCHEMA.md`, `README-UI.md` và bộ báo cáo hoàn thiện từng đợt trong `docs/reports/`.
-- **Tầng dữ liệu Room:** Schema và lịch sử migration từ v2 đến v7 nằm trong `app/schemas/` và `FarmDatabase.kt`. Các DAO quản lý nhật ký, thu hoạch, kho, tài chính, nhắc việc, báo cáo và khảo sát thửa đất.
-- **Nghiệp vụ lưu trên Room:** Xác thực người dùng cục bộ (`AuthRepository`, cô lập dữ liệu theo nông trại), Thửa đất (ẩn/khôi phục), Cây trồng (ảnh khi tạo mới, ẩn/khôi phục), Vụ trồng (`PLANNED → ACTIVE → COMPLETED/CANCELLED`), Chăm sóc, Thu hoạch + Kho theo lô FIFO, Bán hàng + Chi phí + Hủy phiếu hoàn kho, Nhắc việc + WorkManager, Báo cáo, Xuất CSV/PDF và Sao lưu/Khôi phục JSON.
-- **Kiểm thử & CI/CD:** 52 JVM Unit Tests (Robolectric + Room in-memory), JaCoCo, Android Instrumented Tests, 3 GitHub Actions workflows (`android-ci.yml`, `android-instrumented-tests.yml`, `android-cd.yml`) và skill `check-code`.
+- **Giao diện (UI):** Màn hình Jetpack Compose dùng thanh điều hướng 5 vị trí (`FarmBottomNavBar`) và chung nội dung ở chế độ sáng/tối. `ScreenGallery.kt` xem trước các màn hình hiện tại. Thư mục `ui-review/` lưu bộ 20 ảnh tham chiếu.
+- **Theo dõi thửa đất và điều phối:** Ảnh thửa đất có góc nhìn 3D, ranh giới 9 khu và lớp màu theo số đo của từng khu. Bảng điều phối dùng dữ liệu nhắc việc và nhật ký tưới để hiển thị tiến độ và thời lượng tưới.
+- **Thiết kế & Tài liệu:** Hoàn thiện `docs/PROJECT-STRUCTURE.md`, sơ đồ ERD 13 bảng (`docs/design/erd.mmd`), Class Diagram (`docs/design/class-diagram.md`), `docs/design/DATABASE-API-DESIGN.md`, `docs/design/SQLITE-ROOM-SCHEMA.md`, `README-UI.md`, tài liệu học tập PDF và bộ báo cáo hoàn thiện từng đợt trong `docs/reports/`.
+- **Tầng dữ liệu Room (`v7`, 14 bảng):** Schema và lịch sử migration từ v2 đến v7 nằm trong `app/schemas/` và `FarmDatabase.kt`. Migration `5 → 6 → 7` bổ sung khảo sát thửa đất, độ ẩm theo khu và thời lượng tưới. Sao lưu v7 chứa 14 bảng và đọc được bản sao lưu cũ.
+- **Nghiệp vụ lưu trên Room:** Xác thực người dùng cục bộ (`AuthRepository`, cô lập dữ liệu theo nông trại), thửa đất (tìm kiếm/ẩn/khôi phục), cây trồng (ảnh khi tạo mới, ẩn/khôi phục), vòng đời vụ trồng, chăm sóc và thu hoạch kèm ảnh, kho theo lô FIFO, bán hàng và chi phí, nhắc việc qua WorkManager, báo cáo, xuất CSV/PDF và sao lưu/khôi phục JSON.
+- **Kiểm thử & CI/CD:** 52 JVM Unit Tests (Robolectric và Room in-memory), JaCoCo, 17 Android Instrumented Tests, 3 GitHub Actions workflows (`android-ci.yml`, `android-instrumented-tests.yml`, `android-cd.yml`) và skill `check-code`.
 
 ### 1.2. Cảnh báo khẩn cấp (P0) — Đã xử lý triệt để
 Toàn bộ 4 lỗi biên dịch P0 ban đầu (`nowEpochMs`, `collectAsState`, `Text(...)`, `toggleReminder`) đã được khắc phục từ Sprint 1 và được khóa chặt bằng bộ kiểm tra tĩnh trong `.agents/skills/check-code/`.
@@ -27,11 +26,11 @@ Toàn bộ 4 lỗi biên dịch P0 ban đầu (`nowEpochMs`, `collectAsState`, `
 
 ## 2. Bảng tiến độ tổng thể theo phân hệ
 
-**Ước tính tiến độ hiện tại toàn đồ án: ~95%** *(phần code, test và CI đã hoàn tất; chỉ còn bước tạo tag release `v1.2.0`, cài thử trên điện thoại Android thật & hoàn thiện slide bảo vệ)*.
+**Ước tính tiến độ hiện tại toàn đồ án: ~96%** *(còn các bước phát hành, kiểm thử trên điện thoại thật và hoàn tất thuyết trình bảo vệ)*.
 
 | STT | Phân hệ / Module | Hạng mục chính | Trạng thái | Tiến độ | Phụ trách chính | Ghi chú kỹ thuật |
 |---:|---|---|---|---:|---|---|
-| 1 | **Kiến trúc, Tài liệu & UI** | `FarmDesign`, 19+ screens, `ScreenGallery`, ERD, Schema docs | Hoàn thành | 100% | **Duy** | Đã cập nhật `README-UI.md`, `PROJECT-STRUCTURE.md`, version `1.2.0` |
+| 1 | **Kiến trúc, Tài liệu & UI** | `FarmDesign`, 20 screens (5-slot nav), `FarmAnalytics`, `ScreenGallery`, ERD, Schema docs | Hoàn thành | 100% | **Duy** | Đã đồng bộ `README-UI.md`, `PROJECT-STRUCTURE.md`, `ui-review/` (20 ảnh), version `1.3.0` |
 | 2 | **Quản lý Thửa đất (`LandPlot`)** | Room CRUD, ảnh nội bộ, lưu trữ an toàn & khôi phục thửa đã ẩn | Hoàn thành | 100% | **Duy** | Chặn ẩn khi còn vụ `ACTIVE`/`PLANNED`, hỗ trợ chụp ảnh & khôi phục |
 | 3 | **Quản lý Cây trồng & Vụ trồng** | `CropsScreen`, ảnh cây (`Room v4`), vòng đời `PLANNED → ACTIVE → COMPLETED/CANCELLED` | Hoàn thành | 100% | **Duy** | Đã có lịch sử vụ kết thúc, kiểm tra diện tích & chặn hủy vụ đã thu hoạch |
 | 4 | **Chăm sóc & Nhật ký (`Activity` / `Logs`)** | `ActivityDao`, `RecordScreen`, `LogsScreen`, sửa/xóa chăm sóc | Hoàn thành | 100% | **Thiện** & **Minh** | 100% đọc/ghi Room, lọc loại & tháng động |
@@ -39,9 +38,9 @@ Toàn bộ 4 lỗi biên dịch P0 ban đầu (`nowEpochMs`, `collectAsState`, `
 | 6 | **Bán hàng & Chi phí (`Sale` / `Expense`)** | `FinanceDao`, `recordSaleFifo`, `voidSaleAndRestoreStock`, `voidExpense` | Hoàn thành | 100% | **Thiện** | Hủy bán hoàn kho `SALE_VOID_IN` đúng 1 lần; chuẩn `POSTED`/`VOID` |
 | 7 | **Nhắc việc & Thông báo (`Reminder` + WorkManager)** | `ReminderDao`, sửa/xóa nhắc việc, `POST_NOTIFICATIONS`, bật/tắt & hủy Worker | Hoàn thành | 100% | **Thiện** | Parse đúng ngày `dd/MM/yyyy`, tự hủy lịch WorkManager khi tắt công tắc |
 | 8 | **Báo cáo & Trang chủ (`Report` / `Home`)** | `ReportDao`, `FarmReportSummary`, `ReportScreen`, `HomeScreen` | Hoàn thành | 100% | **Minh** & **Duy** | 100% KPI & biểu đồ cột/tròn tính từ Room theo kỳ động |
-| 9 | **Sao lưu, Khôi phục & Xuất file (JSON/CSV/PDF)** | `FarmBackupManager` (14 bảng + SHA-256 checksum), lưu bản cục bộ bền vững, CSV/PDF | Hoàn thành | 100% | **Thiện** & **Minh** | Đã tách khỏi `FarmFullDataLayer.kt`, kiểm tra checksum & `schemaVersion` trước transaction |
+| 9 | **Sao lưu, Khôi phục & Xuất file (JSON/CSV/PDF)** | `FarmBackupManager` (14 bảng + SHA-256 checksum), lưu bản cục bộ bền vững, CSV/PDF | Hoàn thành | 100% | **Thiện** & **Minh** | Kiểm tra checksum và `schemaVersion` trước khi khôi phục |
 | 10 | **Tài khoản & Hồ sơ (`Auth` / `Profile` / `Settings`)** | `AuthRepository`, `AuthViewModel`, sửa hồ sơ & nông trại, đổi/đặt lại mật khẩu | Hoàn thành | 100% | **Minh** & **Duy** | Lưu SHA-256 + salt trên Room, che mật khẩu, phiên độc lập theo nông trại |
-| 11 | **Kiểm thử tự động & CI/CD** | 52 JVM Unit Tests, JaCoCo, Android Instrumented Tests, CI/CD & Emulator workflow | Gần hoàn tất | 90% | **Minh** (QA) & cả nhóm | Chạy Emulator CI trên PR và kiểm thử trên máy thật |
+| 11 | **Kiểm thử tự động & CI/CD** | 52 JVM Unit Tests, JaCoCo, 17 Instrumented Tests, CI/CD & Emulator workflow | Gần hoàn tất | 90% | **Minh** (QA) & cả nhóm | Chạy Emulator CI trên PR và kiểm thử trên máy thật |
 
 ---
 
@@ -98,10 +97,10 @@ Toàn bộ 4 lỗi biên dịch P0 ban đầu (`nowEpochMs`, `collectAsState`, `
 
 | Mã | Thành viên | Công việc cụ thể | Tệp liên quan | Tiêu chí hoàn thành (DoD) | Trạng thái |
 |---|---|---|---|---|---|
-| **S4-01** | **Minh** | Viết bộ **Unit Test (JVM)** cho nghiệp vụ: validation diện tích/ngày/số lượng, tính thành tiền bán hàng, FIFO trừ kho, hủy phiếu hoàn kho, báo cáo tổng hợp, backup JSON 13 bảng + checksum | `app/src/test/java/com/example/agriculture_management/**` | `./gradlew :app:testDebugUnitTest :app:jacocoTestReport` pass toàn bộ (**42 test cases** >= 20) | [x] |
+| **S4-01** | **Minh** | Viết bộ **Unit Test (JVM)** cho nghiệp vụ: validation diện tích/ngày/số lượng, tính thành tiền bán hàng, FIFO trừ kho, hủy phiếu hoàn kho, báo cáo tổng hợp, `FarmAnalytics`, backup JSON 13 bảng + checksum | `app/src/test/java/com/example/agriculture_management/**` | `./gradlew :app:testDebugUnitTest :app:jacocoTestReport` pass toàn bộ (**49 test cases** >= 20) | [x] |
 | **S4-02** | **Thiện** | Viết **Instrumented Room Test** cho `FarmOperationsRepository` & `AuthRepository` (thu hoạch → tạo lô → bán FIFO → bán quá tồn bị từ chối → hủy bán hoàn kho → backup/restore 13 bảng + checksum) | `app/src/androidTest/java/com/example/agriculture_management/FarmOperationsInstrumentedTest.kt`, `AuthAndOperationsIntegrationTest.kt` | Pass toàn bộ test giao dịch Room trên Android SQLite / Emulator | [x] |
-| **S4-03** | **Duy** | Rà soát `ComposeFlowTest` & `PlantingFlowTest` phù hợp luồng Room mới; chạy Android Lint về 0 error; kích hoạt workflow `Android Instrumented Tests` trên PR | `app/src/androidTest/**`, `.github/workflows/android-instrumented-tests.yml` | `./gradlew :app:lintDebug` 0 error; Emulator CI chạy xanh (chụp cập nhật `ui-review/` từ artifact nếu cần) | [x] |
-| **S4-04** | **Cả 3 người** | Sau khi merge PR vào `main`: tạo tag release (`v1.2.0`) kích hoạt CD workflow (`android-cd.yml`), kiểm thử APK cài trên điện thoại Android thật, hoàn thiện slide & báo cáo bảo vệ đồ án | `README-UI.md`, `docs/*`, GitHub Release | Có GitHub Release `v1.2.0` + APK cài chạy mượt trên máy thật, hoàn tất slide bảo vệ | [ ] |
+| **S4-03** | **Duy** | Rà soát `ComposeFlowTest` & `PlantingFlowTest` phù hợp luồng Room mới; chạy Android Lint về 0 error; cập nhật `ui-review/` & kích hoạt workflow `Android Instrumented Tests` trên PR | `app/src/androidTest/**`, `ui-review/**`, `.github/workflows/android-instrumented-tests.yml` | `./gradlew :app:lintDebug` 0 error; `ui-review/` đủ 20 màn hình mới; Emulator CI chạy xanh | [x] |
+| **S4-04** | **Cả 3 người** | Sau khi merge PR vào `main`: tạo tag release (`v1.3.0` cho bản PR #14 + Room v5; trước đó đã có `v1.2.0` tại `49ecc9e`) kích hoạt CD workflow (`android-cd.yml`), kiểm thử APK cài trên điện thoại Android thật, hoàn thiện slide bảo vệ | `README-UI.md`, `docs/*`, GitHub Release | Có GitHub Release `v1.3.0` + APK cài chạy mượt trên máy thật, hoàn tất slide bảo vệ | [ ] |
 
 ---
 

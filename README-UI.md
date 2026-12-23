@@ -1,15 +1,15 @@
 # Nông Sản Xanh — Kotlin / Jetpack Compose
 
-Ứng dụng Android quản lý nông trại offline-first bằng **Kotlin 2.0.21 · Jetpack Compose · SQLite Room (v4, 13 bảng) · WorkManager**, phát triển từ bộ giao diện tham chiếu trong `ui-review/`. Mã giao diện nằm trong `app/src/main/java/com/example/agriculture_management/ui`.
+Ứng dụng Android quản lý nông trại offline-first bằng **Kotlin 2.0.21 · Jetpack Compose · SQLite Room (v5, 13 bảng) · WorkManager**, phát triển từ bộ giao diện tham chiếu cập nhật trong `ui-review/`. Mã giao diện nằm trong `app/src/main/java/com/example/agriculture_management/ui`.
 
 ## Cấu hình & Chạy trong Android Studio
 
 1. Mở thư mục gốc của repo, đợi Gradle Sync hoàn tất (`minSdk = 26`, `compileSdk = 36`, `targetSdk = 36`, `JDK 21`).
 2. Chọn máy ảo hoặc điện thoại Android **8.0 (API 26) trở lên**.
-3. Chạy cấu hình **app** (phiên bản hiện tại: `v1.2.0`).
+3. Chạy cấu hình **app** (phiên bản hiện tại: `v1.3.0`, `Room v5`).
 4. Đăng ký tài khoản mới hoặc đăng nhập (dữ liệu lưu cục bộ bảo mật bằng SHA-256 + salt và cô lập theo từng nông trại trong Room).
 
-Để xem nhanh toàn bộ bộ màn hình tham chiếu trong Android Studio, mở `ui/ScreenGallery.kt`, chọn **Split/Design** rồi **Build & Refresh** (`FarmScreenPreviewProvider` sử dụng fixture preview riêng).
+Để xem nhanh toàn bộ 20 màn hình tham chiếu trong Android Studio, mở `ui/ScreenGallery.kt`, chọn **Split/Design** rồi **Build & Refresh** (`FarmScreenPreviewProvider` sử dụng fixture preview riêng kèm `FarmBottomNavBar` trên 4 tab chính; ảnh chụp đối chiếu đầy đủ nằm trong `ui-review/00-Splash.png` → `19-Record.png`).
 
 ## Danh sách màn hình & đường dẫn thao tác
 
@@ -17,20 +17,20 @@
 |---|---|---|
 | Splash & Onboarding | Giới thiệu ứng dụng | Khởi động lần đầu |
 | Đăng nhập / Đăng ký / Quên mật khẩu | Xác thực cục bộ bằng Email hoặc SĐT (`AuthRepository`) | Bỏ qua / Hoàn thành giới thiệu |
-| Trang chủ (`HomeScreen`) | KPI sản lượng & doanh thu thật từ Room, lối tắt nhanh, hoạt động gần đây | Thanh điều hướng |
-| Thửa đất (`LandListScreen`) | Danh sách thửa đất đang dùng & tab **Đã ẩn** (khôi phục) | Thanh điều hướng |
+| Trang chủ (`HomeScreen`) | KPI sản lượng/doanh thu/tăng trưởng thật từ Room (`FarmAnalytics`), tiến độ vụ, nhắc việc & lối tắt | Thanh điều hướng 5 nút (tab 1) |
+| Thửa đất (`LandListScreen`) | Tìm kiếm thửa đất/cây trồng, lọc trạng thái, bản đồ tổng quan & tab **Đã ẩn** (khôi phục) | Thanh điều hướng 5 nút (tab 2) |
 | Chi tiết thửa đất (`LandDetailScreen`) | Vụ trồng hiện tại (`PLANNED`/`ACTIVE`), lịch sử vụ, nhật ký & chi phí theo `plotId` | Chọn một thửa đất |
 | Thêm / Sửa thửa đất (`AddLandScreen`) | Nhập thông tin, chọn ảnh thư viện hoặc chụp ảnh camera lưu nội bộ (`plot_images/`) | Thửa đất → Thêm / Chi tiết → Sửa |
 | Quản lý cây trồng (`CropsScreen`) | Thêm/sửa/ẩn/khôi phục loại cây trồng kèm ảnh chụp/thư viện (`crop_images/`) | Trang chủ / Ghi nhanh / Thêm |
 | Thêm vụ trồng (`AddPlantingScreen`) | Chọn thửa đất, cây trồng (có thêm cây nhanh), diện tích, ngày & đặt lịch dự kiến `PLANNED` | Banner / Chi tiết / Ghi nhanh |
-| Ghi nhanh (`QuickActionScreen` & `RecordScreen`) | Thu hoạch, Bán hàng FIFO (tổng tiền + khách hàng), Chi phí, Chăm sóc | Nút Ghi nhanh |
-| Nhật ký (`LogsScreen`) | Nhật ký hợp nhất từ Room, lọc theo loại & tháng động, sửa/xóa chăm sóc, hủy phiếu bán/chi phí | Thanh điều hướng |
-| Báo cáo (`ReportScreen`) | Lọc kỳ động, lợi nhuận ròng, biểu đồ cột theo tháng & biểu đồ tròn theo cây/hạng mục | Thanh điều hướng |
+| Ghi nhanh (`QuickActionScreen` & `RecordScreen`) | Thu hoạch, Bán hàng FIFO (tổng tiền + khách hàng), Chi phí, Chăm sóc kèm ngày tùy chỉnh & ảnh (`activity_images/`) | Nút tròn `+` giữa đáy / Ghi nhanh |
+| Nhật ký (`LogsScreen`) | Nhật ký hợp nhất từ Room (hỗ trợ xem ảnh đính kèm), lọc theo loại & tháng, sửa/xóa chăm sóc, hủy phiếu bán/chi phí | Lối tắt / Chi tiết |
+| Báo cáo (`ReportScreen`) | Lọc kỳ động, so sánh tăng trưởng kỳ trước (`FarmAnalytics`), lợi nhuận ròng, biểu đồ cột & tròn | Thanh điều hướng 5 nút (tab 4) |
 | Kho nông sản (`InventoryScreen`) | Tồn kho theo nông sản, tab **Theo lô (`StockLot`)**, nhập tồn đầu kỳ & điều chỉnh kho | Trang chủ / Ghi nhanh |
-| Nhắc việc (`RemindersScreen`) | Tạo/sửa/xóa/hoàn thành nhắc việc theo ngày chọn, xin quyền `POST_NOTIFICATIONS`, chạy định kỳ bằng WorkManager | Trang chủ / Ghi nhanh |
+| Nhắc việc (`RemindersScreen`) | Tạo/sửa/xóa/hoàn thành nhắc việc theo ngày chọn, xin quyền `POST_NOTIFICATIONS`, chạy định kỳ bằng WorkManager | Chuông Trang chủ / Ghi nhanh |
 | Cài đặt (`SettingsScreen`) | Bật/tắt & hủy lập lịch WorkManager, hiển thị phiên bản thực, khôi phục bản sao lưu | Biểu tượng cài đặt |
-| Sao lưu (`BackupScreen`) | Tạo bản sao lưu 13 bảng cục bộ, xuất/nhập tệp `.json` có xác thực `schemaVersion` & SHA-256 `checksum` | Cài đặt → Sao lưu dữ liệu |
-| Hồ sơ (`ProfileScreen`) | Sửa hồ sơ cá nhân, sửa tên/địa chỉ nông trại, đổi mật khẩu (ẩn ký tự), đăng xuất | Avatar / Cài đặt |
+| Sao lưu (`BackupScreen`) | Tạo bản sao lưu 13 bảng cục bộ (v5), xuất/nhập tệp `.json` có xác thực `schemaVersion` & SHA-256 `checksum` | Cài đặt → Sao lưu dữ liệu |
+| Hồ sơ (`ProfileScreen`) | Sửa hồ sơ cá nhân, sửa tên/địa chỉ nông trại, đổi mật khẩu (ẩn ký tự), đăng xuất & lối tắt quản trị | Thanh điều hướng 5 nút (tab 5) |
 | Thêm (`MoreScreen`) | Quản lý cây trồng, xuất nhật ký CSV (UTF-8, chống CSV injection) & PDF từ Room, chia sẻ | Nút Thêm |
 
 ## Kiểm thử & CI/CD
