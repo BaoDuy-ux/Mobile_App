@@ -520,6 +520,13 @@ fun RecordScreen(
     }
 
     val saving = opsState?.saving == true
+    val selectedCropIdForSale = availableCrops.firstOrNull { it.name == crop }?.id
+    val saleDay = remember(date) { runCatching { LocalDate.parse(date, viDateFormatter) }.getOrNull() }
+    val saleStock = remember(opsState?.stockLots, selectedCropIdForSale, saleDay, activeKind) {
+        if (activeKind == 1 && opsState != null && saleDay != null)
+            saleAvailability(opsState.stockLots, selectedCropIdForSale, saleDay)
+        else null
+    }
     val selectedCropStockKg = remember(crop, opsState?.inventory, state.products.toList()) {
         if (opsState != null) {
             opsState.inventory.firstOrNull { it.cropName == crop }?.totalKg ?: 0
@@ -626,7 +633,16 @@ fun RecordScreen(
                 if (activeKind == 2) "đ" else "kg", numeric = true
             )
             if (activeKind == 1) {
-                Text("Tồn kho: $selectedCropStockKg kg", color = ReferenceGreen, fontSize = 12.sp)
+                if (saleStock != null) {
+                    Text("Có thể bán ngày $date: ${saleStock.kg(saleStock.eligibleGrams)} kg",
+                        color = ReferenceGreen, fontSize = 13.sp)
+                    if (saleStock.expiredGrams > 0L) {
+                        Text("Đã hết hạn: ${saleStock.kg(saleStock.expiredGrams)} kg • Không thể bán",
+                            color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                    }
+                } else if (opsState == null) {
+                    Text("Tồn kho: $selectedCropStockKg kg", color = ReferenceGreen, fontSize = 12.sp)
+                }
                 ReferenceEntry("Tổng tiền bán (VNĐ)", saleTotalVnd, { saleTotalVnd = it.filter(Char::isDigit); error = "" }, Icons.Outlined.Paid, "đ", numeric = true)
                 ReferenceEntry("Khách hàng (tùy chọn)", customerName, { customerName = it }, Icons.Outlined.Person)
             }
@@ -711,7 +727,9 @@ fun RecordScreen(
                     activeKind != 1 && land.isBlank() -> error = "Vui lòng thêm và chọn thửa đất."
                     activeKind < 2 && crop.isBlank() -> error = "Vui lòng chọn loại nông sản."
                     activeKind < 3 && quantity <= 0 -> error = "Nhập giá trị nguyên lớn hơn 0."
-                    activeKind == 1 && quantity > selectedCropStockKg -> error = "Kho chỉ còn $selectedCropStockKg kg $crop."
+                    activeKind == 1 && saleDay == null -> error = "Vui lòng chọn ngày bán hợp lệ."
+                    activeKind == 1 && quantity > (saleStock?.wholeKg ?: selectedCropStockKg.toLong()) ->
+                        error = "Chỉ có thể bán tối đa ${saleStock?.wholeKg ?: selectedCropStockKg} kg $crop vào ngày $date."
                     activeKind == 1 && operationsViewModel != null && saleAmountLong <= 0L ->
                         error = "Vui lòng nhập tổng tiền bán lớn hơn 0 đ."
                     activeKind >= 2 && title.isBlank() -> error = "Vui lòng nhập nội dung."
