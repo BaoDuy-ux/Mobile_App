@@ -314,19 +314,25 @@ class FarmOperationsViewModel(
             repository.updateUserProfile(displayName = displayName, email = email)
         }
 
+    val backupFileName: String
+        get() = "farm-" + java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(farmId.toByteArray(Charsets.UTF_8)) + ".json"
+
     fun exportBackupJson(onExported: (String) -> Unit = {}) {
         viewModelScope.launch {
             _uiState.update { it.copy(saving = true, error = null) }
             try {
-                val json = repository.exportFullBackupJson()
+                val json = repository.exportFarmBackup(farmId)
                 _uiState.update {
                     it.copy(
                         saving = false,
                         lastBackupJson = json,
-                        successMessage = "Đã sao lưu toàn bộ cơ sở dữ liệu thành công"
+                        successMessage = "Đã chuẩn bị dữ liệu nông trại"
                     )
                 }
                 onExported(json)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(saving = false, error = e.message ?: "Lỗi khi xuất dữ liệu sao lưu")
@@ -337,7 +343,7 @@ class FarmOperationsViewModel(
 
     fun restoreBackupJson(rawJson: String, onSuccess: () -> Unit = {}) =
         executeMutation(onSuccess) {
-            repository.restoreFromBackupJson(rawJson)
+            repository.restoreFarmBackup(rawJson, farmId)
         }
 
     fun clearMessages() {
