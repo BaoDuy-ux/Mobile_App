@@ -18,6 +18,8 @@ erDiagram
     PLANTING o|--o{ EXPENSE : allocated_to
     FARM ||--o{ REMINDER : schedules
     PLANTING o|--o{ REMINDER : concerns
+    PLOT ||--o{ FIELD_SURVEY : surveyed_by
+    FARM ||--o{ SUPPLY_MOVE : tracks
 
     APP_USER {
         uuid id PK
@@ -135,5 +137,22 @@ erDiagram
         datetime due_at
         datetime completed_at "nullable"
         string status "PENDING DONE CANCELLED"
+    }
+    FIELD_SURVEY {
+        uuid id PK
+        uuid plot_id FK
+        string zones "9 scores 0..100 separated by comma"
+        string note
+        integer estimated_kg "nullable"
+        datetime observed_at
+        string moisture_zones "nullable 9 values separated by comma"
+    }
+    SUPPLY_MOVE {
+        uuid id PK
+        uuid farm_id FK
+        string name
+        string unit
+        bigint milli "quantity x1000, positive IN negative OUT"
+        datetime occurred_at
     }
 
