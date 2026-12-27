@@ -14,7 +14,7 @@ core/
 data/
   local/
     database/
-      FarmDatabase.kt           # Khai báo database Room (version 5, 13 bảng, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, export schema tới app/schemas)
+      FarmDatabase.kt           # Khai báo database Room (version 8, 15 bảng, MIGRATION_2_3 → MIGRATION_7_8, export schema tới app/schemas)
       FarmDatabaseProvider.kt   # Tạo và dùng chung database SQLite
     entity/
       LandPlotEntity.kt         # Bảng thửa đất: plots (có photoUri)
@@ -30,6 +30,8 @@ data/
       SaleItemEntity.kt         # Bảng chi tiết bán hàng: sale_items
       ExpenseEntity.kt          # Bảng chi phí: expenses
       ReminderEntity.kt         # Bảng nhắc việc: reminders
+      FieldSurveyEntity.kt      # Bảng khảo sát thửa đất: field_surveys (zones 9 khu, moistureZones, estimatedKg)
+      SupplyMove.kt             # Bảng sổ kho vật tư: supply_moves (name, unit, milli, occurredAt)
     dao/
       LandPlotDao.kt            # Các truy vấn thửa đất (hoạt động & đã lưu trữ)
       FarmDao.kt                # Các truy vấn nông trại bằng Room
@@ -37,17 +39,20 @@ data/
       CropDao.kt                # Quản lý danh mục cây theo nông trại (hoạt động & đã ẩn)
       PlantingDao.kt            # Lưu vụ, quan sát vụ hiện tại/lịch sử và tính diện tích đã dùng
       ActivityDao.kt            # Truy vấn, sửa/xóa nhật ký chăm sóc
-      HarvestAndInventoryDao.kt # Thu hoạch, tồn kho theo cây, lô hàng & xuất FIFO
+      HarvestAndInventoryDao.kt # Thu hoạch, tồn kho theo cây, lô hàng & FIFO/FEFO (bỏ lô hết hạn), truy vết nguồn gốc lô, kho vật tư supply_moves
       FinanceDao.kt             # Phiếu bán hàng, chi tiết bán, chi phí & hủy phiếu (VOID)
       ReminderDao.kt            # Nhắc việc theo nông trại, truy vấn đến hạn cho WorkManager
       ReportDao.kt              # Tổng hợp báo cáo doanh thu, chi phí, sản lượng theo cây/tháng
+      FieldSurveyDao.kt         # Lưu/đọc/xóa khảo sát 9 khu vực của thửa đất
   repository/
     AuthRepository.kt           # Đăng ký, đăng nhập, đổi/đặt lại mật khẩu, sửa nông trại và phiên người dùng
     LandPlotRepository.kt       # Kiểm tra, lưu/đọc, lưu trữ & khôi phục thửa đất
     PlantingRepository.kt       # Quản lý cây trồng và vòng đời vụ trồng (PLANNED/ACTIVE/COMPLETED/CANCELLED) trong transaction
     FarmRecordStatus.kt         # Chuẩn hóa hằng số trạng thái ERD (POSTED/VOID/PENDING/DONE/CANCELLED)
-    FarmBackupManager.kt        # Xuất/nhập sao lưu JSON 13 bảng (v5) kèm SHA-256 checksum & kiểm tra schemaVersion trong 1 transaction
-    FarmOperationsRepository.kt # Điều phối chăm sóc (có ảnh & chọn ngày), thu hoạch (có ảnh), FIFO bán hàng, hủy phiếu, điều chỉnh kho, nhắc việc & báo cáo
+    FarmBackupManager.kt        # Xuất/nhập sao lưu JSON 15 bảng (v8, đọc được bản sao lưu cũ) kèm SHA-256 checksum & kiểm tra schemaVersion trong 1 transaction
+    FarmOperationsRepository.kt # Điều phối chăm sóc (có ảnh & chọn ngày), thu hoạch (có ảnh & hạn dùng), FIFO/FEFO bán hàng, hủy phiếu, điều chỉnh kho, nhắc việc & báo cáo
+    FieldSurveyRepository.kt    # Khảo sát 9 khu vực thửa đất (điểm sức khỏe, độ ẩm, sản lượng ước tính)
+    FarmWeather.kt              # Tiện ích thời tiết/tưới gắn với khảo sát thửa đất
 domain/
   model/
     LandPlot.kt                 # Đối tượng thửa đất dùng trong nghiệp vụ
@@ -65,12 +70,13 @@ platform/
   file/
     CropImageStore.kt           # Sao chép và nén ảnh cây trồng (crop_images/), thửa đất (plot_images/) và nhật ký/thu hoạch (activity_images/) vào filesDir
   reminder/
-    ReminderNotificationWorker.kt # Worker kiểm tra nhắc việc định kỳ và gửi thông báo
+    ReminderNotificationWorker.kt # Worker kiểm tra nhắc việc định kỳ và gửi thông báo (kèm cảnh báo lô sắp/đã hết hạn trong 3 ngày)
 ui/
   FarmAnalytics.kt              # Hàm tính tiến độ vụ trồng, tăng trưởng theo kỳ, biểu đồ và định dạng ngày/lời chào tiếng Việt
   CropScreens.kt                # Màn hình và hộp thoại quản lý loại cây trồng độc lập với thửa đất
   FarmScreens.kt                # Trang chủ redesign, danh sách & chi tiết thửa đất, tìm kiếm & LocalPhotoPicker
-  ActivityScreens.kt            # Ghi nhận (chọn ngày + ảnh), Nhật ký, Báo cáo đa kỳ, Kho theo lô FIFO, Nhắc việc
+  ActivityScreens.kt            # Ghi nhận (chọn ngày + ảnh + hạn dùng), Nhật ký, Báo cáo đa kỳ, Kho theo lô FIFO, Nhắc việc
+  WarehouseTools.kt             # Kho vật tư (nhập/xuất supply_moves), mã QR nguồn gốc lô (ZXing) & badge cảnh báo hạn dùng
   SettingsScreens.kt            # Cài đặt, Sao lưu JSON, Hồ sơ cá nhân/nông trại, Xuất CSV/PDF
   WelcomeScreens.kt             # Splash, Onboarding, Đăng nhập/Đăng ký/Quên mật khẩu
   AddPlantingScreen.kt          # Thêm vụ trồng (ACTIVE / PLANNED)
@@ -107,9 +113,9 @@ AddPlantingScreen → LandPlotViewModel → PlantingRepository → PlantingDao �
 - Flow cập nhật danh sách và chi tiết thửa đất; chi tiết hiển thị riêng ngày và diện tích của từng vụ.
 - ViewModel được lấy bằng `viewModel()` và Factory, có chặn lưu lặp, trạng thái đang lưu và bắt lỗi.
 
-Schema hiện tại ở **version 5** (`MIGRATION_2_3` bổ sung cột xác thực & cây trồng, `MIGRATION_3_4` bổ sung `photoUri` cho `crops`, `MIGRATION_4_5` bổ sung `photoUri` cho `activities` và `harvests`; xuất đầy đủ schema `2.json` → `5.json` tại `app/schemas/`). Toàn bộ nghiệp vụ (Xác thực tài khoản, Thửa đất, Cây trồng, Vụ trồng, Nhật ký kèm ảnh & ngày tùy chỉnh, Thu hoạch kèm ảnh, Kho theo lô FIFO, Bán hàng/Chi phí + Hủy phiếu, Nhắc việc + WorkManager, Báo cáo & phân tích tăng trưởng `FarmAnalytics`, Xuất CSV/PDF và Sao lưu/Khôi phục JSON 13 bảng có SHA-256 checksum) đều đã nối trực tiếp với SQLite Room. `FarmState` chỉ còn giữ vai trò lưu tùy chọn giao diện nhẹ (công tắc thông báo, ngày sao lưu gần nhất) và làm dữ liệu fixture cho `@Preview` (`ScreenGallery`) / `ComposeFlowTest`.
+Schema hiện tại ở **version 8** (`MIGRATION_2_3` bổ sung cột xác thực & cây trồng, `MIGRATION_3_4` bổ sung `photoUri` cho `crops`, `MIGRATION_4_5` bổ sung `photoUri` cho `activities` và `harvests`, `MIGRATION_5_6` tạo `field_surveys`, `MIGRATION_6_7` bổ sung `moistureZones` & `irrigationMinutes`, `MIGRATION_7_8` tạo `supply_moves`; xuất đầy đủ schema `2.json` → `8.json` tại `app/schemas/`). Toàn bộ nghiệp vụ (Xác thực tài khoản, Thửa đất, Cây trồng, Vụ trồng, Nhật ký kèm ảnh & ngày tùy chỉnh, Thu hoạch kèm ảnh & hạn dùng, Kho theo lô FIFO/FEFO loại lô hết hạn, Kho vật tư nhập/xuất, QR truy xuất nguồn gốc lô, Cảnh báo hạn dùng qua UI & WorkManager, Bán hàng/Chi phí + Hủy phiếu, Nhắc việc + WorkManager, Báo cáo & phân tích tăng trưởng `FarmAnalytics`, Xuất CSV/PDF và Sao lưu/Khôi phục JSON 15 bảng có SHA-256 checksum, đọc được bản sao lưu schema cũ) đều đã nối trực tiếp với SQLite Room. `FarmState` chỉ còn giữ vai trò lưu tùy chọn giao diện nhẹ (công tắc thông báo, ngày sao lưu gần nhất) và làm dữ liệu fixture cho `@Preview` (`ScreenGallery`) / `ComposeFlowTest`.
 
-Kiểm thử tự động: bộ **JVM Unit Tests** (Robolectric + Room in-memory) trong `app/src/test/` gồm `AuthAndPasswordUnitTest`, `LandPlotAndPlantingValidationTest`, `LandPlotAndPlantingRepositoryTest`, `FarmOperationsRepositoryTest`, `FarmOperationsLogicUnitTest`, `FarmOperationsStatusAndLogKindTest`, `FarmOperationsViewModelTest`, `FarmAnalyticsUnitTest`, `FarmStateUnitTest` kèm báo cáo coverage JaCoCo, và bộ **Android Instrumented Tests** trong `app/src/androidTest/` (`PlantingRepositoryTest`, `PlantingFlowTest`, `FarmOperationsInstrumentedTest`, `AuthAndOperationsIntegrationTest`, `ComposeFlowTest`).
+Kiểm thử tự động: bộ **JVM Unit Tests** (Robolectric + Room in-memory) trong `app/src/test/` gồm `AuthAndPasswordUnitTest`, `LandPlotAndPlantingValidationTest`, `LandPlotAndPlantingRepositoryTest`, `FarmOperationsRepositoryTest`, `FarmOperationsLogicUnitTest`, `FarmOperationsStatusAndLogKindTest`, `FarmOperationsViewModelTest`, `FarmAnalyticsUnitTest`, `FarmStateUnitTest`, `FieldTerrainGeometryTest`, `ExampleUnitTest` kèm báo cáo coverage JaCoCo, và bộ **Android Instrumented Tests** trong `app/src/androidTest/` (`PlantingRepositoryTest`, `PlantingFlowTest`, `FarmOperationsInstrumentedTest`, `AuthAndOperationsIntegrationTest`, `ComposeFlowTest`, `FarmDatabaseMigrationTest` kiểm chứng `2→8` & `7→8`).
 
 ## Tên cũ và tên mới
 

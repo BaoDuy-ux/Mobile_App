@@ -430,6 +430,29 @@ class FarmOperationsRepositoryTest {
     }
 
     @Test
+    fun restoreLegacyV7BackupWithoutSupplyTable_stillPassesChecksumAndRestores() = runTest {
+        opsRepository.recordExpense(farmId, plantingId, "Vật tư", "Chi cũ", 50_000L)
+        val legacy = JSONObject(opsRepository.exportFullBackupJson())
+        legacy.remove("supply_moves")
+        legacy.put("version", 7)
+        legacy.put("schemaVersion", 7)
+        legacy.put("checksum", FarmBackupManager.computeTablesChecksum(legacy))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val freshDb = Room.inMemoryDatabaseBuilder(context, FarmDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val freshOps = FarmOperationsRepository(freshDb, fakeClock)
+            assertTrue(freshOps.restoreFromBackupJson(legacy.toString()) is Outcome.Ok)
+            assertEquals(50_000L, freshOps.observeReportSummary(farmId).first().totalExpenseVnd)
+            assertTrue(freshDb.harvestAndInventoryDao().allSupplies().isEmpty())
+        } finally {
+            freshDb.close()
+        }
+    }
+
+    @Test
     fun adjustStockAndVoidOperations_keepInventoryAndFinanceConsistent() = runTest {
         // Opening stock via adjustStockToKg
         assertTrue(opsRepository.adjustStockToKg(farmId, cropId, -1, "Âm").isRejected())

@@ -1,6 +1,8 @@
 # Thiết kế database và API — Nông Sản Xanh
 
 > **Thiết kế đề xuất, chưa phải database/API đã triển khai.** Dựa trên các màn hình và nghiệp vụ hiện có. Chỉ thêm tài liệu thiết kế; chưa thay đổi mã chạy của app.
+>
+> **Cập nhật 27/12/2026:** Bản triển khai thực tế (Room v8) đã mở rộng ERD đề xuất bên dưới thêm 2 bảng `FIELD_SURVEY` (khảo sát 9 khu vực thửa đất, từ v6) và `SUPPLY_MOVE` (sổ kho vật tư, từ v8) — tổng cộng **15 bảng**. Xem [SQLITE-ROOM-SCHEMA.md](SQLITE-ROOM-SCHEMA.md) và [erd.mmd](erd.mmd) để đối chiếu schema đang chạy.
 
 ## 1. Phạm vi và quy ước
 
