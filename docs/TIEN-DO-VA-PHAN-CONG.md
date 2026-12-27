@@ -3,9 +3,9 @@
 > **Repository:** `https://github.com/BaoDuy-ux/Mobile_App`  
 > **Nền tảng:** Android (Kotlin 2.0.21 · Jetpack Compose · Room 2.7.0 · KSP · WorkManager 2.10.0)  
 > **Cấu hình SDK:** `minSdk = 26` · `compileSdk = 36` · `targetSdk = 36` · `Java 21 (CI) / Java 11 bytecode` · `Gradle 8.13` · `AGP 8.12.3`  
-> **Phiên bản ứng dụng:** `v1.4.0` (`versionCode = 5`) · **Room Schema:** `v8` (`15 bảng`)\
+> **Phiên bản ứng dụng:** `v1.5.0` (`versionCode = 6`) · **Room Schema:** `v8` (`15 bảng`)\
 > **Nhóm thực hiện (3 thành viên):** **Duy** (`BaoDuy-ux`) · **Thiện** (`Đặng Trần Thiện`) · **Minh**  
-> **Cập nhật lần cuối:** 2026-12-27 (phát hành `v1.4.0`: kho vật tư, QR nguồn gốc lô, cảnh báo hạn dùng, migration test `2→8`/`7→8` và đồng bộ tài liệu Room `v8`)
+> **Cập nhật lần cuối:** 2026-12-28 (phát hành `v1.5.0`: gộp PR #19–#22 — cảnh báo hạn dùng, lịch sử vật tư, tồn đủ hạn theo ngày bán, cô lập sao lưu theo nông trại; cập nhật `ComposeFlowTest` theo thông báo bán hàng mới)
 
 ---
 
@@ -17,7 +17,7 @@
 - **Thiết kế & Tài liệu:** Hoàn thiện `docs/PROJECT-STRUCTURE.md`, sơ đồ ERD 15 bảng (`docs/design/erd.mmd`), Class Diagram (`docs/design/class-diagram.mmd`), `docs/design/DATABASE-API-DESIGN.md`, `docs/design/SQLITE-ROOM-SCHEMA.md`, `README-UI.md`, tài liệu học tập PDF và bộ báo cáo hoàn thiện từng đợt trong `docs/reports/`.
 - **Tầng dữ liệu Room (`v8`, 15 bảng):** Schema và lịch sử migration từ v2 đến v8 nằm trong `app/schemas/` và `FarmDatabase.kt`. Migration `5 → 6 → 7 → 8` bổ sung khảo sát thửa đất, độ ẩm theo khu, thời lượng tưới và sổ kho vật tư (`supply_moves`). Sao lưu v8 chứa 15 bảng và đọc được bản sao lưu cũ (v7 trở về trước); migration `2→8` và `7→8` được khóa bằng `FarmDatabaseMigrationTest` (Room `MigrationTestHelper`).
 - **Nghiệp vụ lưu trên Room:** Xác thực người dùng cục bộ (`AuthRepository`, cô lập dữ liệu theo nông trại), thửa đất (tìm kiếm/ẩn/khôi phục), cây trồng (ảnh khi tạo mới, ẩn/khôi phục), vòng đời vụ trồng, chăm sóc/thu hoạch kèm ảnh & hạn dùng, kho theo lô FIFO/FEFO (bỏ qua lô hết hạn khi bán), truy xuất QR nguồn gốc lô, kho vật tư nhập/xuất, cảnh báo hạn dùng qua UI & WorkManager, bán hàng và chi phí, nhắc việc qua WorkManager, báo cáo, xuất CSV/PDF và sao lưu/khôi phục JSON.
-- **Kiểm thử & CI/CD:** 54 JVM Unit Tests (Robolectric và Room in-memory), JaCoCo, 19 Android Instrumented Tests (gồm 2 migration test cho Room v8), 3 GitHub Actions workflows (`android-ci.yml`, `android-instrumented-tests.yml`, `android-cd.yml`), skill `check-code` và GitHub Release `v1.4.0`.
+- **Kiểm thử & CI/CD:** 61 JVM Unit Tests (Robolectric và Room in-memory), JaCoCo, 19 Android Instrumented Tests (gồm 2 migration test cho Room v8), 3 GitHub Actions workflows (`android-ci.yml`, `android-instrumented-tests.yml`, `android-cd.yml`), skill `check-code` và GitHub Release `v1.5.0`.
 
 ### 1.2. Cảnh báo khẩn cấp (P0) — Đã xử lý triệt để
 Toàn bộ 4 lỗi biên dịch P0 ban đầu (`nowEpochMs`, `collectAsState`, `Text(...)`, `toggleReminder`) đã được khắc phục từ Sprint 1 và được khóa chặt bằng bộ kiểm tra tĩnh trong `.agents/skills/check-code/`.
@@ -30,7 +30,7 @@ Toàn bộ 4 lỗi biên dịch P0 ban đầu (`nowEpochMs`, `collectAsState`, `
 
 | STT | Phân hệ / Module | Hạng mục chính | Trạng thái | Tiến độ | Phụ trách chính | Ghi chú kỹ thuật |
 |---:|---|---|---|---:|---|---|
-| 1 | **Kiến trúc, Tài liệu & UI** | `FarmDesign`, 20 screens (5-slot nav), `FarmAnalytics`, `ScreenGallery`, ERD, Schema docs | Hoàn thành | 100% | **Duy** | Đã đồng bộ `README-UI.md`, `PROJECT-STRUCTURE.md`, `ui-review/` (20 ảnh), version `1.3.0` |
+| 1 | **Kiến trúc, Tài liệu & UI** | `FarmDesign`, 20 screens (5-slot nav), `FarmAnalytics`, `ScreenGallery`, ERD, Schema docs | Hoàn thành | 100% | **Duy** | Đã đồng bộ `README-UI.md`, `PROJECT-STRUCTURE.md`, `ui-review/` (20 ảnh), version `1.5.0` |
 | 2 | **Quản lý Thửa đất (`LandPlot`)** | Room CRUD, ảnh nội bộ, lưu trữ an toàn & khôi phục thửa đã ẩn | Hoàn thành | 100% | **Duy** | Chặn ẩn khi còn vụ `ACTIVE`/`PLANNED`, hỗ trợ chụp ảnh & khôi phục |
 | 3 | **Quản lý Cây trồng & Vụ trồng** | `CropsScreen`, ảnh cây (`Room v4`), vòng đời `PLANNED → ACTIVE → COMPLETED/CANCELLED` | Hoàn thành | 100% | **Duy** | Đã có lịch sử vụ kết thúc, kiểm tra diện tích & chặn hủy vụ đã thu hoạch |
 | 4 | **Chăm sóc & Nhật ký (`Activity` / `Logs`)** | `ActivityDao`, `RecordScreen`, `LogsScreen`, sửa/xóa chăm sóc | Hoàn thành | 100% | **Thiện** & **Minh** | 100% đọc/ghi Room, lọc loại & tháng động |
@@ -40,7 +40,7 @@ Toàn bộ 4 lỗi biên dịch P0 ban đầu (`nowEpochMs`, `collectAsState`, `
 | 8 | **Báo cáo & Trang chủ (`Report` / `Home`)** | `ReportDao`, `FarmReportSummary`, `ReportScreen`, `HomeScreen` | Hoàn thành | 100% | **Minh** & **Duy** | 100% KPI & biểu đồ cột/tròn tính từ Room theo kỳ động |
 | 9 | **Sao lưu, Khôi phục & Xuất file (JSON/CSV/PDF)** | `FarmBackupManager` (15 bảng, schemaVersion 8 + SHA-256 checksum, đọc được bản sao lưu v7 cũ), lưu bản cục bộ bền vững, CSV/PDF | Hoàn thành | 100% | **Thiện** & **Minh** | Kiểm tra checksum và `schemaVersion` trước khi khôi phục |
 | 10 | **Tài khoản & Hồ sơ (`Auth` / `Profile` / `Settings`)** | `AuthRepository`, `AuthViewModel`, sửa hồ sơ & nông trại, đổi/đặt lại mật khẩu | Hoàn thành | 100% | **Minh** & **Duy** | Lưu SHA-256 + salt trên Room, che mật khẩu, phiên độc lập theo nông trại |
-| 11 | **Kiểm thử tự động & CI/CD** | 54 JVM Unit Tests, JaCoCo, 19 Instrumented Tests (có migration test `2→8` & `7→8`), CI/CD, Emulator workflow, Release `v1.4.0` | Hoàn thành | 100% | **Minh** (QA) & **Thiện** | Android CI xanh trên `main`; Android CD phát hành `v1.4.0`; còn kiểm thử thủ công trên máy thật ở `S4-04` |
+| 11 | **Kiểm thử tự động & CI/CD** | 61 JVM Unit Tests, JaCoCo, 19 Instrumented Tests (có migration test `2→8` & `7→8`), CI/CD, Emulator workflow, Release `v1.5.0` | Hoàn thành | 100% | **Minh** (QA) & **Thiện** | Android CI & Instrumented Tests xanh trên `main`; Android CD phát hành `v1.5.0`; còn kiểm thử thủ công trên máy thật ở `S4-04` |
 | 12 | **Kho vật tư, QR nguồn gốc & Cảnh báo hạn dùng (PR #17)** | `SupplyMove` (`supply_moves`), `WarehouseTools`, `OriginButton` (ZXing QR), `ExpiryBadge`, FEFO bỏ lô hết hạn, thông báo WorkManager, backup v8 | Hoàn thành | 100% | **Minh** & **Thiện** | Room `v8`, migration `7→8`; unit test hạn dùng/vật tư + test tương thích backup v7 |
 
 ---
@@ -98,15 +98,16 @@ Toàn bộ 4 lỗi biên dịch P0 ban đầu (`nowEpochMs`, `collectAsState`, `
 
 | Mã | Thành viên | Công việc cụ thể | Tệp liên quan | Tiêu chí hoàn thành (DoD) | Trạng thái |
 |---|---|---|---|---|---|
-| **S4-01** | **Minh** | Viết bộ **Unit Test (JVM)** cho nghiệp vụ: validation diện tích/ngày/số lượng, tính thành tiền bán hàng, FIFO trừ kho, hủy phiếu hoàn kho, báo cáo tổng hợp, `FarmAnalytics`, backup JSON + checksum | `app/src/test/java/com/example/agriculture_management/**` | `./gradlew :app:testDebugUnitTest :app:jacocoTestReport` pass toàn bộ (hiện **54 test cases** >= 20) | [x] |
+| **S4-01** | **Minh** | Viết bộ **Unit Test (JVM)** cho nghiệp vụ: validation diện tích/ngày/số lượng, tính thành tiền bán hàng, FIFO trừ kho, hủy phiếu hoàn kho, báo cáo tổng hợp, `FarmAnalytics`, backup JSON + checksum | `app/src/test/java/com/example/agriculture_management/**` | `./gradlew :app:testDebugUnitTest :app:jacocoTestReport` pass toàn bộ (hiện **61 test cases** >= 20) | [x] |
 | **S4-02** | **Thiện** | Viết **Instrumented Room Test** cho `FarmOperationsRepository` & `AuthRepository` (thu hoạch → tạo lô → bán FIFO → bán quá tồn bị từ chối → hủy bán hoàn kho → backup/restore + checksum) | `app/src/androidTest/java/com/example/agriculture_management/FarmOperationsInstrumentedTest.kt`, `AuthAndOperationsIntegrationTest.kt` | Pass toàn bộ test giao dịch Room trên Android SQLite / Emulator | [x] |
 | **S4-03** | **Duy** | Rà soát `ComposeFlowTest` & `PlantingFlowTest` phù hợp luồng Room mới; chạy Android Lint về 0 error; cập nhật `ui-review/` & kích hoạt workflow `Android Instrumented Tests` trên PR | `app/src/androidTest/**`, `ui-review/**`, `.github/workflows/android-instrumented-tests.yml` | `./gradlew :app:lintDebug` 0 error; `ui-review/` đủ 20 màn hình mới; Emulator CI chạy xanh | [x] |
 | **DL-01** | Minh | Cô lập sao lưu | Cài đặt | Tách dữ liệu theo nông trại, không xuất tài khoản, chặn ghi chéo khi nhập | [x] |
 | **KHO-01** | Minh | Lọc lô cần kiểm tra từ cảnh báo hạn dùng | Kho nông sản | Chỉ hiện lô còn hàng đã hết hạn hoặc đến hạn trong 3 ngày, hạn gần nhất trước | [x] |
-| **S4-04** | **Cả 3 người** | Sau khi có bản phát hành `v1.4.0`: kiểm thử APK release cài trên điện thoại Android thật, hoàn thiện slide bảo vệ | GitHub Release `v1.4.0`, slide bảo vệ | APK cài chạy mượt trên máy thật, hoàn tất slide bảo vệ | [ ] |
+| **S4-04** | **Cả 3 người** | Sau khi có bản phát hành `v1.5.0`: kiểm thử APK release cài trên điện thoại Android thật, hoàn thiện slide bảo vệ | GitHub Release `v1.5.0`, slide bảo vệ | APK cài chạy mượt trên máy thật, hoàn tất slide bảo vệ | [ ] |
 | **S4-05** | **Thiện** | Chốt phát hành `v1.4.0` (Room v8): bump `versionName/versionCode`, thêm `FarmDatabaseMigrationTest` (`2→8`, `7→8`) + test tương thích backup v7, đồng bộ toàn bộ tài liệu/ERD/schema theo Room v8 (15 bảng), tạo tag `v1.4.0` kích hoạt **Android CD** và xác minh GitHub Release + APK/AAB | `app/build.gradle.kts`, `app/src/androidTest/**`, `app/src/test/**`, `docs/**`, `README-UI.md`, tag `v1.4.0` | Android CI xanh; Android Instrumented Tests trên emulator xanh; CD tạo GitHub Release `v1.4.0` kèm APK/AAB + `SHA256SUMS.txt` | [x] |
 | **KHO-02** | Minh | Tra cứu lịch sử vật tư | Kho vật tư | Lọc theo tên và chiều nhập, xuất, giữ nguyên số dư | [x] |
 | **KHO-03** | Minh | Tồn kho khi bán | Ghi nhanh | Tách lượng đủ hạn và quá hạn theo ngày bán, kiểm tra trước khi ghi | [x] |
+| **S4-06** | **Thiện** | Phát hành `v1.5.0`: gộp PR #19–#22, sửa `ComposeFlowTest.saleCannotExceedAvailableStock` theo thông báo bán hàng mới, bump `versionName/versionCode`, đồng bộ số liệu kiểm thử trong tài liệu, tạo tag `v1.5.0` kích hoạt **Android CD** | `app/build.gradle.kts`, `app/src/androidTest/java/com/example/agriculture_management/ComposeFlowTest.kt`, `docs/TIEN-DO-VA-PHAN-CONG.md`, `README-UI.md`, tag `v1.5.0` | Android CI xanh; Android Instrumented Tests trên emulator xanh 19/19; CD tạo GitHub Release `v1.5.0` kèm APK/AAB + `SHA256SUMS.txt` | [x] |
 
 ---
 
@@ -128,4 +129,4 @@ Mỗi thành viên (**Minh**, **Thiện**, **Duy**) khi thực hiện bất kỳ
 5. **Push nhánh & mở Pull Request vào `main`** (điền đầy đủ checklist trong `.github/PULL_REQUEST_TEMPLATE.md`).
 6. **Kiểm tra GitHub Actions CI (`Android CI`)**:
    - Chỉ yêu cầu review & merge khi **toàn bộ job CI đều PASS** (`Static Code & Project Checks`, `Build, Unit Tests, Coverage & Android Lint`).
-   - Sau khi merge bản hoàn thiện cuối, tạo tag `v1.4.0` để kích hoạt **CD (`Android CD`)** tự động đóng gói APK/AAB & tạo GitHub Release.
+   - Sau khi merge bản hoàn thiện cuối, tạo tag `v1.5.0` để kích hoạt **CD (`Android CD`)** tự động đóng gói APK/AAB & tạo GitHub Release.
