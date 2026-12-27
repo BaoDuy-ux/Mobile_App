@@ -96,7 +96,10 @@ class AuthAndOperationsIntegrationTest {
         assertEquals(1, plantings.observePlantingHistory(session.farm.id).first().size)
         assertTrue(plots.archivePlot(plot.id).isSuccess)
 
-        val backupJson = ops.exportFullBackupJson()
+        val backupJson = ops.exportFarmBackup(session.farm.id)
+        assertTrue("passwordHash" !in backupJson)
+        assertTrue(session.user.email !in backupJson)
+        assertTrue(ops.restoreFarmBackup(backupJson, session.farm.id) is Outcome.Ok)
         assertTrue(backupJson.contains("\"users\""))
         assertTrue(backupJson.contains("\"crops\""))
         assertTrue(backupJson.contains("Xà lách xoăn"))

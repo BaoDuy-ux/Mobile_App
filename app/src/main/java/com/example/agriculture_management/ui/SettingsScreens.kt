@@ -30,7 +30,26 @@ import com.example.agriculture_management.feature.operations.FarmOperationsViewM
 import com.example.agriculture_management.platform.reminder.ReminderNotificationWorker
 import java.io.File
 
-private const val LOCAL_ROOM_BACKUP_FILE = "latest_room_backup.json"
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import android.util.AtomicFile
+
+private fun File.backupLabel(): String =
+    if (exists()) java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.getDefault())
+        .format(java.util.Date(lastModified())) else ""
+
+private fun File.saveSnapshot(json: String) {
+    val file = AtomicFile(this)
+    val output = file.startWrite()
+    try {
+        output.write(json.toByteArray(Charsets.UTF_8))
+        file.finishWrite(output)
+    } catch (e: java.io.IOException) {
+        file.failWrite(output)
+        throw e
+    }
+}
 
 @Composable
 fun SettingsScreen(
@@ -42,6 +61,7 @@ fun SettingsScreen(
     onAppearanceChange: ((Boolean) -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val versionName = remember(context) {
         runCatching {
             val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -111,24 +131,22 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { restore = false },
             title = { Text("Khôi phục bản sao lưu?") },
-            text = { Text("Dữ liệu hiện tại trên thiết bị sẽ được khôi phục từ bản sao lưu gần nhất.") },
+            text = { Text("Cập nhật bản ghi trùng mã từ bản sao lưu của nông trại này. Giữ nguyên tài khoản và các bản ghi khác.") },
             confirmButton = {
                 TextButton(onClick = {
-                    val savedBackupFile = File(context.filesDir, LOCAL_ROOM_BACKUP_FILE)
-                    val diskJson = if (savedBackupFile.exists()) {
-                        runCatching { savedBackupFile.readText(Charsets.UTF_8) }.getOrNull()
-                    } else {
-                        null
-                    }
-                    val json = operationsViewModel?.uiState?.value?.lastBackupJson ?: diskJson
-                    if (json != null && operationsViewModel != null) {
-                        operationsViewModel.restoreBackupJson(json) {
-                            message("Đã khôi phục dữ liệu từ bản sao lưu Room")
+                    if (operationsViewModel != null) {
+                        scope.launch {
+                            val json = withContext(Dispatchers.IO) {
+                                val file = File(context.filesDir, operationsViewModel.backupFileName)
+                                runCatching { AtomicFile(file).readFully().toString(Charsets.UTF_8) }.getOrNull()
+                            }
+                            if (json == null) message("Chưa có bản sao lưu cho nông trại này.")
+                            else operationsViewModel.restoreBackupJson(json) {
+                                message("Đã khôi phục dữ liệu của nông trại")
+                            }
                         }
                     } else if (state.restore()) {
                         message("Đã khôi phục dữ liệu cục bộ")
-                    } else {
-                        message("Chưa có bản sao lưu trên thiết bị. Hãy vào mục Sao lưu để tạo hoặc chọn tệp JSON.")
                     }
                     restore = false
                 }) { Text("Khôi phục") }
@@ -146,67 +164,77 @@ fun BackupScreen(
     operationsViewModel: FarmOperationsViewModel? = null
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val localFile = operationsViewModel?.let { File(context.filesDir, it.backupFileName) }
+    var lastSaved by remember(localFile) { mutableStateOf("") }
+    LaunchedEffect(localFile) {
+        lastSaved = withContext(Dispatchers.IO) { localFile?.backupLabel().orEmpty() }
+    }
+    var pendingImport by remember { mutableStateOf<android.net.Uri?>(null) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) {
-            if (operationsViewModel != null) {
-                operationsViewModel.exportBackupJson { json ->
-                    val ok = runCatching {
-                        checkNotNull(context.contentResolver.openOutputStream(uri))
-                            .bufferedWriter(Charsets.UTF_8).use { it.write(json) }
-                    }.isSuccess
-                    message(if (ok) "Đã xuất bản sao lưu đầy đủ ra tệp" else "Không thể ghi tệp sao lưu")
+        if (uri != null && operationsViewModel != null) {
+            operationsViewModel.exportBackupJson { json ->
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) {
+                        runCatching {
+                            checkNotNull(context.contentResolver.openOutputStream(uri, "wt"))
+                                .bufferedWriter(Charsets.UTF_8).use { it.write(json) }
+                        }.isSuccess
+                    }
+                    message(if (ok) "Đã xuất dữ liệu nông trại" else "Không thể ghi tệp sao lưu")
                 }
-            } else {
-                val ok = runCatching {
-                    checkNotNull(context.contentResolver.openOutputStream(uri))
-                        .bufferedWriter(Charsets.UTF_8).use { it.write(state.snapshot()) }
-                }.isSuccess
-                message(if (ok) "Đã xuất bản sao lưu" else "Không thể ghi tệp sao lưu")
             }
         }
     }
-
-    val importJson = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            val content = runCatching {
-                checkNotNull(context.contentResolver.openInputStream(uri))
-                    .bufferedReader(Charsets.UTF_8).use { it.readText() }
-            }.getOrNull()
-            if (content == null) {
-                message("Không thể đọc tệp đã chọn")
-            } else if (operationsViewModel != null) {
-                operationsViewModel.restoreBackupJson(content) {
-                    message("Đã khôi phục dữ liệu từ tệp sao lưu")
-                }
-            } else {
-                message("Chưa kết nối Room để khôi phục tệp JSON")
+    val importJson = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
+        pendingImport = it
+    }
+    pendingImport?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            title = { Text("Nhập dữ liệu vào nông trại này?") },
+            text = { Text("Chỉ chọn tệp JSON tin cậy. Dữ liệu trùng mã sẽ được cập nhật. Thông tin đăng nhập không thay đổi.") },
+            dismissButton = { TextButton(onClick = { pendingImport = null }) { Text("Hủy") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingImport = null
+                    scope.launch {
+                        val content = withContext(Dispatchers.IO) {
+                            runCatching {
+                                checkNotNull(context.contentResolver.openInputStream(uri))
+                                    .bufferedReader(Charsets.UTF_8).use { it.readText() }
+                            }.getOrNull()
+                        }
+                        if (content == null || operationsViewModel == null) message("Không thể đọc tệp")
+                        else operationsViewModel.restoreBackupJson(content) {
+                            message("Đã khôi phục dữ liệu từ tệp sao lưu")
+                        }
+                    }
+                }) { Text("Nhập dữ liệu") }
             }
-        }
+        )
     }
 
     Page("Sao lưu dữ liệu", back) {
         Column(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             IconTile(Icons.Outlined.CloudUpload, Forest, 90)
             Text("Bảo vệ dữ liệu nông trại của bạn", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 22.dp, bottom = 8.dp))
-            Text("Sao lưu toàn bộ thửa đất, cây trồng, vụ trồng, kho, thu chi và tài khoản.", color = Muted, fontSize = 13.sp)
+            Text("Chỉ sao lưu dữ liệu nông trại hiện tại. Tệp JSON không chứa thông tin đăng nhập và chưa được mã hóa. Hãy giữ tệp ở nơi riêng tư.", color = Muted, fontSize = 13.sp)
         }
         PrimaryButton("Sao lưu ngay") {
-            if (operationsViewModel != null) {
+            if (operationsViewModel != null && localFile != null) {
                 operationsViewModel.exportBackupJson { json ->
-                    val written = runCatching {
-                        File(context.filesDir, LOCAL_ROOM_BACKUP_FILE).writeText(json, Charsets.UTF_8)
-                    }.isSuccess
-                    if (written) {
-                        state.recordBackupDate()
-                        message("Đã tạo bản sao lưu trên thiết bị")
-                    } else {
-                        message("Không thể lưu bản sao lưu cục bộ")
+                    scope.launch {
+                        val label = withContext(Dispatchers.IO) {
+                            runCatching { localFile.saveSnapshot(json); localFile.backupLabel() }.getOrNull()
+                        }
+                        if (label == null) message("Không thể lưu bản sao lưu cục bộ")
+                        else {
+                            lastSaved = label
+                            message("Đã tạo bản sao lưu trên thiết bị")
+                        }
                     }
                 }
-            } else {
-                state.backup()
-                state.save()
-                message("Đã tạo bản sao lưu trên thiết bị")
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -222,7 +250,7 @@ fun BackupScreen(
             Text("Khôi phục từ tệp (.json)", fontWeight = FontWeight.Medium)
         }
         Section("Sao lưu gần đây")
-        if (state.backupDate.isBlank()) {
+        if (lastSaved.isBlank()) {
             FarmCard { Text("Chưa có bản sao lưu. Hãy tạo bản đầu tiên.", color = Muted) }
         } else {
             FarmCard {
@@ -230,7 +258,7 @@ fun BackupScreen(
                     IconTile(Icons.Outlined.TaskAlt)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(state.backupDate, fontWeight = FontWeight.Medium)
+                        Text(lastSaved, fontWeight = FontWeight.Medium)
                         Text("Bản gần nhất trên thiết bị", color = Muted, fontSize = 12.sp)
                     }
                     Badge("Đã lưu")
@@ -238,7 +266,7 @@ fun BackupScreen(
             }
         }
         Text(
-            "Xuất ra tệp JSON để lưu trữ an toàn hoặc chuyển dữ liệu sang thiết bị khác.",
+            "Để chuyển thiết bị, hãy xuất JSON rồi đăng nhập và nhập tệp trên máy mới. Chỉ hỗ trợ bản sao lưu một nông trại có mã kiểm tra. Hãy tạo lại bản lưu trên máy sau khi cập nhật.",
             color = Muted,
             fontSize = 12.sp,
             modifier = Modifier.padding(top = 20.dp)

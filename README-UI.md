@@ -29,7 +29,7 @@
 | Kho nông sản (`InventoryScreen` & `WarehouseTools`) | Tồn kho theo nông sản, tab **Theo lô (`StockLot`)** kèm mã **QR nguồn gốc** (ZXing), cảnh báo lô sắp/đã hết hạn, nhập tồn đầu kỳ, điều chỉnh kho và hộp thoại **Kho vật tư** (nhập/xuất `supply_moves`) | Trang chủ / Ghi nhanh |
 | Nhắc việc (`RemindersScreen`) | Tạo/sửa/xóa/hoàn thành nhắc việc theo ngày chọn, xin quyền `POST_NOTIFICATIONS`, chạy định kỳ bằng WorkManager (kèm thông báo lô sắp/đã hết hạn trong 3 ngày) | Chuông Trang chủ / Ghi nhanh |
 | Cài đặt (`SettingsScreen`) | Bật/tắt & hủy lập lịch WorkManager, hiển thị phiên bản thực, khôi phục bản sao lưu | Biểu tượng cài đặt |
-| Sao lưu (`BackupScreen`) | Tạo bản sao lưu 15 bảng cục bộ (v8), xuất/nhập tệp `.json` có xác thực `schemaVersion` & SHA-256 `checksum` (vẫn đọc được bản sao lưu v7 trở về trước) | Cài đặt → Sao lưu dữ liệu |
+| Sao lưu (`BackupScreen`) | Sao lưu theo nông trại, xuất/nhập JSON có kiểm tra phiên bản và checksum. Tài khoản và mật khẩu không nằm trong tệp. | Cài đặt → Sao lưu dữ liệu |
 | Hồ sơ (`ProfileScreen`) | Sửa hồ sơ cá nhân, sửa tên/địa chỉ nông trại, đổi mật khẩu (ẩn ký tự), đăng xuất & lối tắt quản trị | Thanh điều hướng 5 nút (tab 5) |
 | Thêm (`MoreScreen`) | Quản lý cây trồng, xuất nhật ký CSV (UTF-8, chống CSV injection) & PDF từ Room, chia sẻ | Nút Thêm |
 
@@ -49,3 +49,10 @@
 - **GitHub Actions CI (`.github/workflows/android-ci.yml`):** tự động chạy Static Checks, biên dịch 3 target (`main`, `test`, `androidTest`), JVM Unit Tests + JaCoCo Coverage, Android Lint, Debug APK và kiểm tra Release build trên mỗi PR/push.
 - **Android Instrumented Tests (`.github/workflows/android-instrumented-tests.yml`):** chạy toàn bộ Room & Compose UI tests trên Emulator khi gắn nhãn `run-emulator-tests` vào PR, chạy thủ công hoặc lịch hàng tuần.
 - **GitHub Actions CD (`.github/workflows/android-cd.yml`):** tự động đóng gói APK/AAB kèm `SHA256SUMS.txt` và phát hành GitHub Release khi tạo tag `v*.*.*`.
+
+## Sao lưu và chuyển dữ liệu giữa thiết bị
+
+- Sau khi cập nhật, tạo lại bản sao lưu cục bộ cho từng nông trại. Nút khôi phục cục bộ chỉ dùng tệp của nông trại đang mở.
+- Để chuyển thiết bị, xuất JSON, tạo hoặc đăng nhập tài khoản trên máy mới, chọn nông trại đích và xác nhận nhập tệp. Ứng dụng cập nhật những bản ghi trùng mã và giữ những bản ghi khác. Khi chuyển máy, cây trồng trùng tên được nối với mã cây ở máy đích.
+- Chỉ nhập tệp của một nông trại có checksum. Tệp cũ chứa nhiều nông trại không thể nhập trực tiếp. Hãy giữ tệp cũ và xuất riêng từ từng tài khoản trên máy gốc khi còn dữ liệu.
+- JSON chưa mã hóa. Chỉ lưu ở nơi riêng tư và chỉ nhập tệp đáng tin cậy. Checksum giúp phát hiện tệp hỏng. Tệp chứa đường dẫn ảnh, không kèm nội dung ảnh.
