@@ -1,5 +1,6 @@
 package com.example.agriculture_management.data.local.dao
 
+import com.example.agriculture_management.data.local.entity.SupplyMove
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -52,8 +53,38 @@ data class StockLotDetailRow(
     val availableKg: Int get() = (availableGrams / 1000L).toInt()
 }
 
+data class Origin(val farm: String, val plot: String?, val planted: String?,
+                  val harvest: Long?, val careCount: Int)
+
 @Dao
 interface HarvestAndInventoryDao {
+    @Query("""SELECT f.name AS farm, p.name AS plot, v.plantedOn AS planted,
+        h.harvestedAt AS harvest,
+        (SELECT COUNT(*) FROM activities a WHERE a.plantingId=v.id AND a.type != 'HARVEST' AND a.performedAt<=h.harvestedAt) AS careCount
+        FROM stock_lots l JOIN farms f ON f.id=l.farmId
+        LEFT JOIN harvests h ON h.id=l.harvestId
+        LEFT JOIN plantings v ON v.id=h.plantingId
+        LEFT JOIN plots p ON p.id=v.plotId AND p.farmId=l.farmId
+        WHERE l.id=:lotId AND l.farmId=:farmId""")
+    suspend fun origin(farmId: String, lotId: String): Origin?
+
+    @Query("SELECT * FROM supply_moves WHERE farmId=:farmId ORDER BY occurredAt DESC, rowid DESC")
+    fun supplies(farmId: String): Flow<List<SupplyMove>>
+
+    @Query("SELECT * FROM supply_moves")
+    suspend fun allSupplies(): List<SupplyMove>
+
+    @Query("SELECT COALESCE(SUM(milli),0) FROM supply_moves WHERE farmId=:farmId AND name=:name AND unit=:unit")
+    suspend fun balance(farmId: String, name: String, unit: String): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveSupply(move: SupplyMove)
+
+    @Query("""SELECT COUNT(*) FROM stock_lots l
+        WHERE l.farmId=:farmId AND l.expiresOn <= :until AND
+        (SELECT SUM(quantityDeltaGrams) FROM stock_movements WHERE lotId=l.id)>0""")
+    suspend fun nearExpiry(farmId: String, until: String): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertHarvest(harvest: HarvestEntity)
 
@@ -90,13 +121,13 @@ interface HarvestAndInventoryDao {
         FROM stock_lots sl
         INNER JOIN crops c ON c.id = sl.cropId
         LEFT JOIN stock_movements sm ON sm.lotId = sl.id
-        WHERE sl.farmId = :farmId AND c.name = :cropName
+        WHERE sl.farmId = :farmId AND c.name = :cropName AND (sl.expiresOn IS NULL OR sl.expiresOn >= :soldDay)
         GROUP BY sl.id, sl.lotCode, sl.cropId, c.name, sl.receivedAt
         HAVING COALESCE(SUM(sm.quantityDeltaGrams), 0) > 0
-        ORDER BY sl.receivedAt ASC
+        ORDER BY sl.expiresOn IS NULL, sl.expiresOn ASC, sl.receivedAt ASC
         """
     )
-    suspend fun findAvailableLotsFifo(farmId: String, cropName: String): List<AvailableLotRow>
+    suspend fun findAvailableLotsFifo(farmId: String, cropName: String, soldDay: String = java.time.LocalDate.now().toString()): List<AvailableLotRow>
 
     @Query(
         """

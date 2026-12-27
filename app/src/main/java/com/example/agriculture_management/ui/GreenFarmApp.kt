@@ -435,7 +435,7 @@ fun GreenFarmApp(store: FarmState? = null) {
                             openReport = { go(Screen.Report) },
                             move = operationsViewModel::moveTask
                         )
-                        Screen.Inventory -> InventoryScreen(state, ::back, plotState.crops, operationsViewModel)
+                        Screen.Inventory -> InventoryScreen(state, ::back, plotState.crops, operationsViewModel, activeFarmId)
                         Screen.Reminders -> RemindersScreen(state, ::back, operationsViewModel, roomLands, plotState.plantings)
                         Screen.Settings -> SettingsScreen(state, ::back, ::go, ::message, operationsViewModel, ::setAppearance)
                         Screen.Backup -> BackupScreen(state, ::back, ::message, operationsViewModel)

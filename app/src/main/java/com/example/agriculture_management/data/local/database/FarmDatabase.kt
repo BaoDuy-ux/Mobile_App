@@ -33,9 +33,10 @@ import com.example.agriculture_management.data.local.dao.FieldSurveyDao
         SaleItemEntity::class,
         ExpenseEntity::class,
         ReminderEntity::class,
+        SupplyMove::class,
         FieldSurveyEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = true
 )
 abstract class FarmDatabase : RoomDatabase() {
@@ -52,6 +53,15 @@ abstract class FarmDatabase : RoomDatabase() {
     abstract fun fieldSurveyDao(): FieldSurveyDao
 
     companion object {
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE supply_moves (
+                    id TEXT NOT NULL PRIMARY KEY, farmId TEXT NOT NULL,
+                    name TEXT NOT NULL, unit TEXT NOT NULL,
+                    milli INTEGER NOT NULL, occurredAt INTEGER NOT NULL)""")
+            }
+        }
+
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE app_users ADD COLUMN phone TEXT NOT NULL DEFAULT ''")

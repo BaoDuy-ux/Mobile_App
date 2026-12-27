@@ -19,7 +19,8 @@ object FarmDatabaseProvider {
                     FarmDatabase.MIGRATION_3_4,
                     FarmDatabase.MIGRATION_4_5,
                     FarmDatabase.MIGRATION_5_6,
-                    FarmDatabase.MIGRATION_6_7
+                    FarmDatabase.MIGRATION_6_7,
+                    FarmDatabase.MIGRATION_7_8
                 )
                 .fallbackToDestructiveMigrationOnDowngrade(true)
                 .build()

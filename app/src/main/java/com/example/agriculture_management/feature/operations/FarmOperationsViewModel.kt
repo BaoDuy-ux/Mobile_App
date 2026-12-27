@@ -135,11 +135,13 @@ class FarmOperationsViewModel(
         quantityKg: Int,
         note: String,
         harvestedAt: Long? = null,
+        expiresOn: String? = null,
         photoUri: String? = null,
         onSuccess: () -> Unit = {}
     ) = executeMutation(onSuccess) {
         if (harvestedAt != null) {
             repository.recordHarvest(
+                expiresOn = expiresOn,
                 farmId = farmId,
                 plantingId = plantingId,
                 cropId = cropId,
@@ -150,6 +152,7 @@ class FarmOperationsViewModel(
             )
         } else {
             repository.recordHarvest(
+                expiresOn = expiresOn,
                 farmId = farmId,
                 plantingId = plantingId,
                 cropId = cropId,

@@ -175,8 +175,14 @@ class FarmOperationsRepository(
         quantityKg: Int,
         note: String = "",
         harvestedAt: Long = clock.nowEpochMs(),
-        photoUri: String? = null
+        photoUri: String? = null,
+        expiresOn: String? = null
     ): Outcome<HarvestEntity> {
+        if (expiresOn != null) {
+            val day = java.time.Instant.ofEpochMilli(harvestedAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+            val expiry = runCatching { java.time.LocalDate.parse(expiresOn) }.getOrNull()
+            if (expiry == null || expiry < day) return Outcome.Rejected(listOf("Hạn dùng không hợp lệ"))
+        }
         if (quantityKg <= 0) {
             return Outcome.Rejected(listOf("Sản lượng thu hoạch phải lớn hơn 0 kg"))
         }
@@ -200,7 +206,7 @@ class FarmOperationsRepository(
             harvestId = harvest.id,
             lotCode = "LOT-$dateCode-${harvest.id.takeLast(4).uppercase()}",
             receivedAt = harvestedAt,
-            expiresOn = null,
+            expiresOn = expiresOn,
             createdAt = now
         )
         val movement = StockMovementEntity(
@@ -250,12 +256,13 @@ class FarmOperationsRepository(
         val now = clock.nowEpochMs()
 
         return database.withTransaction {
-            val availableLots = inventoryDao.findAvailableLotsFifo(farmId, cropName)
+            val soldDay = java.time.Instant.ofEpochMilli(soldAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+            val availableLots = inventoryDao.findAvailableLotsFifo(farmId, cropName, soldDay.toString())
             val totalAvailableGrams = availableLots.sumOf { it.availableGrams }
             if (totalAvailableGrams < requiredGrams) {
                 val availableKg = totalAvailableGrams / 1000L
                 return@withTransaction Outcome.Rejected(
-                    listOf("Tồn kho $cropName chỉ còn ${availableKg}kg, không đủ xuất bán ${quantityKg}kg")
+                    listOf("Tồn kho đủ hạn bán $cropName chỉ còn ${availableKg}kg, không đủ xuất bán ${quantityKg}kg")
                 )
             }
 
