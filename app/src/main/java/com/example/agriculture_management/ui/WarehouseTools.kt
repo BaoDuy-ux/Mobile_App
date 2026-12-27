@@ -22,15 +22,19 @@ import java.time.*
 import java.util.UUID
 import kotlinx.coroutines.*
 
-private fun daysLeft(lot: StockLotDetailRow): Long? {
+private fun daysLeft(lot: StockLotDetailRow, today: LocalDate): Long? {
     if (lot.availableGrams <= 0) return null
     val day = lot.expiresOn?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return null
-    return day.toEpochDay() - LocalDate.now().toEpochDay()
+    return day.toEpochDay() - today.toEpochDay()
 }
 
+internal fun expiringLots(lots: List<StockLotDetailRow>, today: LocalDate) =
+    lots.filter { (daysLeft(it, today) ?: Long.MAX_VALUE) <= 3 }
+        .sortedBy { it.expiresOn }
+
 @Composable
-internal fun ExpiryBadge(lot: StockLotDetailRow) {
-    val days = daysLeft(lot) ?: return
+internal fun ExpiryBadge(lot: StockLotDetailRow, today: LocalDate) {
+    val days = daysLeft(lot, today) ?: return
     if (days <= 3) Text(when {
         days < 0 -> "Đã hết hạn • Không bán"
         days == 0L -> "Hết hạn hôm nay"
@@ -39,9 +43,8 @@ internal fun ExpiryBadge(lot: StockLotDetailRow) {
 }
 
 @Composable
-internal fun WarehouseTools(farmId: String, lots: List<StockLotDetailRow>, review: () -> Unit) {
+internal fun WarehouseTools(farmId: String, count: Int, review: () -> Unit) {
     var open by remember { mutableStateOf(false) }
-    val count = lots.count { (daysLeft(it) ?: Long.MAX_VALUE) <= 3 }
     OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
         Text("Kho vật tư • Nhập và xuất")
     }
