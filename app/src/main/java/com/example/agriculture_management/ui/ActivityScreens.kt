@@ -459,6 +459,7 @@ fun RecordScreen(
     val land = availableLands.firstOrNull { it.id == selectedPlotId }?.name.orEmpty()
     var crop by rememberSaveable { mutableStateOf(availableCrops.firstOrNull()?.name ?: "") }
     var title by rememberSaveable { mutableStateOf("") }
+    var expiry by rememberSaveable { mutableStateOf("") }
     var amount by rememberSaveable { mutableStateOf("") }
     var saleTotalVnd by rememberSaveable { mutableStateOf("") }
     var customerName by rememberSaveable { mutableStateOf("") }
@@ -616,6 +617,8 @@ fun RecordScreen(
             if (activeKind == 3) ReferenceFormRow("Công việc", careCategory, Icons.Outlined.Description,
                 choices = careCategoryOptions.map { it to it }, onChoice = { careCategory = it; if (title.isBlank()) title = it })
             if (activeKind >= 2) ReferenceEntry("Nội dung", title, { title = it; error = "" }, Icons.Outlined.Edit)
+            if (activeKind == 0) ReferenceEntry("Hạn dùng (dd/MM/yyyy, tùy chọn)", expiry,
+                { expiry = it; error = "" }, Icons.Outlined.Edit)
             if (activeKind < 3) ReferenceEntry(
                 if (activeKind == 2) "Số tiền (VNĐ)" else "Sản lượng (kg)", amount,
                 { amount = it.filter(Char::isDigit); error = "" },
@@ -692,12 +695,19 @@ fun RecordScreen(
                 val quantity = amount.trim().toIntOrNull() ?: 0
                 val saleAmountLong = saleTotalVnd.trim().toLongOrNull() ?: 0L
                 val parsedLocalDate = runCatching { LocalDate.parse(date, viDateFormatter) }.getOrNull()
+                val expiryDay = runCatching {
+                    LocalDate.parse(expiry.trim(), java.time.format.DateTimeFormatter.ofPattern("dd/MM/uuuu")
+                        .withResolverStyle(java.time.format.ResolverStyle.STRICT))
+                }.getOrNull()
                 val occurredAtMillis = parsedLocalDate?.let { d ->
                     val time = if (d == LocalDate.now()) LocalTime.now() else LocalTime.of(9, 0)
                     d.atTime(time).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
                 }
 
                 when {
+                    activeKind == 0 && expiry.isNotBlank() && (expiryDay == null ||
+                        (parsedLocalDate != null && expiryDay < parsedLocalDate)) ->
+                        error = "Hạn dùng cần đúng dd/MM/yyyy và không trước ngày thu hoạch."
                     activeKind != 1 && land.isBlank() -> error = "Vui lòng thêm và chọn thửa đất."
                     activeKind < 2 && crop.isBlank() -> error = "Vui lòng chọn loại nông sản."
                     activeKind < 3 && quantity <= 0 -> error = "Nhập giá trị nguyên lớn hơn 0."
@@ -722,6 +732,7 @@ fun RecordScreen(
                                         error = "Thửa \"$land\" chưa có vụ trồng \"$crop\". Vui lòng thêm vụ trồng trước khi ghi thu hoạch."
                                     } else {
                                         operationsViewModel.recordHarvest(
+                                            expiresOn = expiryDay?.toString(),
                                             plantingId = matchedPlantingByCrop.id,
                                             cropId = matchedCropId,
                                             quantityKg = quantity,
@@ -1055,7 +1066,8 @@ fun InventoryScreen(
     state: FarmState,
     back: () -> Unit,
     crops: List<CropOption> = emptyList(),
-    operationsViewModel: FarmOperationsViewModel? = null
+    operationsViewModel: FarmOperationsViewModel? = null,
+    farmId: String = ""
 ) {
     val opsState = operationsViewModel?.uiState?.collectAsState()?.value
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -1070,6 +1082,7 @@ fun InventoryScreen(
     val stockLots = opsState?.stockLots ?: emptyList()
 
     Page("Kho nông sản", back) {
+        if (farmId.isNotEmpty()) WarehouseTools(farmId, stockLots) { tab = 3 }
         Tabs(
             if (operationsViewModel != null) listOf("Tất cả", "Còn hàng", "Sắp hết", "Theo lô")
             else listOf("Tất cả", "Còn hàng", "Sắp hết"),
@@ -1097,8 +1110,10 @@ fun InventoryScreen(
                                     }
                                     Spacer(Modifier.height(4.dp))
                                     Text("${lot.cropName} • Nhập ngày ${formatEpochDate(lot.receivedAt)}", fontSize = 12.sp, color = Muted)
+                                    if (farmId.isNotEmpty()) OriginButton(farmId, lot)
                                     if (!lot.expiresOn.isNullOrBlank()) {
                                         Text("Hạn dùng: ${plantingDate(lot.expiresOn)}", fontSize = 11.sp, color = Coral)
+                                        ExpiryBadge(lot)
                                     }
                                 }
                             }

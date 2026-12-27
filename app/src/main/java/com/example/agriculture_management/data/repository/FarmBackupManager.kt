@@ -14,6 +14,7 @@ import com.example.agriculture_management.data.local.entity.ReminderEntity
 import com.example.agriculture_management.data.local.entity.SaleEntity
 import com.example.agriculture_management.data.local.entity.SaleItemEntity
 import com.example.agriculture_management.data.local.entity.StockLotEntity
+import com.example.agriculture_management.data.local.entity.SupplyMove
 import com.example.agriculture_management.data.local.entity.StockMovementEntity
 import com.example.agriculture_management.data.local.entity.UserEntity
 import com.example.agriculture_management.platform.clock.AppClock
@@ -113,6 +114,12 @@ class FarmBackupManager(
                     put("harvestedAt", h.harvestedAt); put("note", h.note); put("photoUri", h.photoUri); put("createdAt", h.createdAt)
                 })
             }
+        })
+        root.put("supply_moves", JSONArray().apply {
+            for (m in inventoryDao.allSupplies()) put(JSONObject().apply {
+                put("id", m.id); put("farmId", m.farmId); put("name", m.name)
+                put("unit", m.unit); put("milli", m.milli); put("occurredAt", m.occurredAt)
+            })
         })
         root.put("stock_lots", JSONArray().apply {
             for (l in inventoryDao.listAllStockLots()) {
@@ -229,6 +236,7 @@ class FarmBackupManager(
                 parsed.plantings.forEach { plantingDao.upsert(it) }
                 parsed.activities.forEach { activityDao.insert(it) }
                 parsed.harvests.forEach { inventoryDao.insertHarvest(it) }
+                parsed.supplies.forEach { inventoryDao.saveSupply(it) }
                 parsed.stockLots.forEach { inventoryDao.insertStockLot(it) }
                 parsed.sales.forEach { financeDao.insertSale(it) }
                 parsed.saleItems.forEach { financeDao.insertSaleItem(it) }
@@ -253,6 +261,7 @@ class FarmBackupManager(
         val plantings: List<PlantingEntity>,
         val activities: List<ActivityEntity>,
         val harvests: List<HarvestEntity>,
+        val supplies: List<SupplyMove>,
         val stockLots: List<StockLotEntity>,
         val sales: List<SaleEntity>,
         val saleItems: List<SaleItemEntity>,
@@ -359,6 +368,10 @@ class FarmBackupManager(
                     createdAt = o.optLong("createdAt", now)
                 )
             },
+            supplies = parseArray("supply_moves") { o ->
+                SupplyMove(o.getString("id"), o.getString("farmId"), o.getString("name"),
+                    o.getString("unit"), o.getLong("milli"), o.getLong("occurredAt"))
+            },
             stockLots = parseArray("stock_lots") { o ->
                 StockLotEntity(
                     id = o.getString("id"),
@@ -445,7 +458,7 @@ class FarmBackupManager(
     }
 
     companion object {
-        const val SUPPORTED_SCHEMA_VERSION = 7
+        const val SUPPORTED_SCHEMA_VERSION = 8
         const val CHECKSUM_ALGORITHM = "SHA-256"
 
         val TABLE_KEYS = listOf(
@@ -462,14 +475,14 @@ class FarmBackupManager(
             "stock_movements",
             "expenses",
             "reminders",
-            "field_surveys"
+            "field_surveys", "supply_moves"
         )
 
         fun computeTablesChecksum(root: JSONObject): String {
             val digest = MessageDigest.getInstance(CHECKSUM_ALGORITHM)
             for (tableKey in TABLE_KEYS) {
                 // A backup created before schema 6 did not include this table in its digest.
-                if (tableKey == "field_surveys" && !root.has(tableKey)) continue
+                if (tableKey in listOf("field_surveys", "supply_moves") && !root.has(tableKey)) continue
                 val arr = root.optJSONArray(tableKey) ?: JSONArray()
                 digest.update(tableKey.toByteArray(Charsets.UTF_8))
                 digest.update('='.code.toByte())

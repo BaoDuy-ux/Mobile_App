@@ -69,6 +69,7 @@ ksp {
 }
 
 dependencies {
+    implementation("com.google.zxing:core:3.5.3")
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.preview)

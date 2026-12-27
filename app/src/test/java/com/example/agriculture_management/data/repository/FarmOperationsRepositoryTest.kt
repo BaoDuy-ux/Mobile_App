@@ -70,6 +70,33 @@ class FarmOperationsRepositoryTest {
     }
 
     @Test
+    fun expiryAndSupplyBalancesAreScoped() = runTest {
+        val dao = database.harvestAndInventoryDao()
+        val day = java.time.LocalDate.of(2026, 5, 10)
+        val at = day.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        assertTrue(opsRepository.recordHarvest(farmId, plantingId, cropId, 2,
+            harvestedAt = at, expiresOn = "2026-05-09").isRejected())
+        for (expiry in listOf("2026-05-15", "2026-05-11", "2026-05-10")) {
+            opsRepository.recordHarvest(farmId, plantingId, cropId, 2,
+                harvestedAt = at, expiresOn = expiry)
+        }
+        val lots = dao.findAvailableLotsFifo(farmId, cropName, "2026-05-11")
+        assertEquals(2, lots.size)
+        assertEquals("2026-05-11", dao.listAllStockLots().first { it.id == lots.first().lotId }.expiresOn)
+        assertEquals(0, dao.origin(farmId, lots.first().lotId)?.careCount)
+        assertEquals(2, dao.nearExpiry(farmId, "2026-05-13"))
+        val afterExpiry = java.time.LocalDate.of(2026, 5, 16).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        assertTrue(opsRepository.recordSaleFifo(farmId, cropName, 1, 5000L, soldAt = afterExpiry).isRejected())
+        assertEquals(6000L, dao.getCropAvailableGrams(farmId, cropId))
+        val move = com.example.agriculture_management.data.local.entity.SupplyMove(
+            "in", farmId, "NPK", "kg", 3000L, at)
+        dao.saveSupply(move)
+        dao.saveSupply(move.copy(id = "out", milli = -500L))
+        assertEquals(2500L, dao.balance(farmId, "NPK", "kg"))
+        assertEquals(0L, dao.balance("other", "NPK", "kg"))
+    }
+
+    @Test
     fun recordCareActivity_savesJoinedRowAndRejectsBlankTitle() = runTest {
         val rejected = opsRepository.recordCareActivity(plantingId, "WATER", "   ", "note")
         assertTrue(rejected is Outcome.Rejected)
@@ -325,6 +352,9 @@ class FarmOperationsRepositoryTest {
         val moisture = listOf(26.7, null, 36.0, null, null, null, null, null, null)
         assertTrue(surveys.record(farmId, plotId, scores, "Khảo sát sáng", 100L, moisture) is Outcome.Ok)
 
+        database.harvestAndInventoryDao().saveSupply(
+            com.example.agriculture_management.data.local.entity.SupplyMove(
+                "in", farmId, "NPK", "kg", 3000L, fakeNow))
         val exportedJson = opsRepository.exportFullBackupJson()
         val parsed = JSONObject(exportedJson)
         assertEquals(FarmBackupManager.SUPPORTED_SCHEMA_VERSION, parsed.getInt("schemaVersion"))
@@ -342,6 +372,7 @@ class FarmOperationsRepositoryTest {
             val freshOps = FarmOperationsRepository(freshDb, fakeClock)
             assertTrue(freshOps.restoreFromBackupJson(exportedJson) is Outcome.Ok)
 
+            assertEquals(3000L, freshDb.harvestAndInventoryDao().balance(farmId, "NPK", "kg"))
             val summary = freshOps.observeReportSummary(farmId).first()
             assertEquals(240_000L, summary.totalRevenueVnd)
             assertEquals(90_000L, summary.totalExpenseVnd)

@@ -42,6 +42,17 @@ class ReminderNotificationWorker(
             val now = System.currentTimeMillis()
             val windowEnd = now + TimeUnit.HOURS.toMillis(6)
             val dueReminders = db.reminderDao().findDueReminders(windowEnd)
+            val owner = com.example.agriculture_management.data.repository.SharedPrefsAuthSessionStore(applicationContext).getCurrentUserId()
+            val farm = owner?.let { db.farmDao().findByOwnerId(it) }
+            val today = java.time.LocalDate.now()
+            if (farm != null && prefs.getString("expiry_day_" + farm.id, null) != today.toString()) {
+                val count = db.harvestAndInventoryDao().nearExpiry(farm.id, today.plusDays(3).toString())
+                if (count > 0) {
+                    showReminderNotification(applicationContext, 81038, "Kiểm tra kho nông sản",
+                        "$count lô đã hết hạn hoặc đến hạn trong 3 ngày tới.")
+                    prefs.edit().putString("expiry_day_" + farm.id, today.toString()).apply()
+                }
+            }
 
             for (reminder in dueReminders) {
                 showReminderNotification(
