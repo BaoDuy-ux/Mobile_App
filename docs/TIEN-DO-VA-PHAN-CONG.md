@@ -103,6 +103,7 @@ Toàn bộ 4 lỗi biên dịch P0 ban đầu (`nowEpochMs`, `collectAsState`, `
 | **S4-03** | **Duy** | Rà soát `ComposeFlowTest` & `PlantingFlowTest` phù hợp luồng Room mới; chạy Android Lint về 0 error; cập nhật `ui-review/` & kích hoạt workflow `Android Instrumented Tests` trên PR | `app/src/androidTest/**`, `ui-review/**`, `.github/workflows/android-instrumented-tests.yml` | `./gradlew :app:lintDebug` 0 error; `ui-review/` đủ 20 màn hình mới; Emulator CI chạy xanh | [x] |
 | **S4-04** | **Cả 3 người** | Sau khi có bản phát hành `v1.4.0`: kiểm thử APK release cài trên điện thoại Android thật, hoàn thiện slide bảo vệ | GitHub Release `v1.4.0`, slide bảo vệ | APK cài chạy mượt trên máy thật, hoàn tất slide bảo vệ | [ ] |
 | **S4-05** | **Thiện** | Chốt phát hành `v1.4.0` (Room v8): bump `versionName/versionCode`, thêm `FarmDatabaseMigrationTest` (`2→8`, `7→8`) + test tương thích backup v7, đồng bộ toàn bộ tài liệu/ERD/schema theo Room v8 (15 bảng), tạo tag `v1.4.0` kích hoạt **Android CD** và xác minh GitHub Release + APK/AAB | `app/build.gradle.kts`, `app/src/androidTest/**`, `app/src/test/**`, `docs/**`, `README-UI.md`, tag `v1.4.0` | Android CI xanh; Android Instrumented Tests trên emulator xanh; CD tạo GitHub Release `v1.4.0` kèm APK/AAB + `SHA256SUMS.txt` | [x] |
+| **KHO-02** | Minh | Tra cứu lịch sử vật tư | Kho vật tư | Lọc theo tên và chiều nhập, xuất, giữ nguyên số dư | [x] |
 
 ---
 
