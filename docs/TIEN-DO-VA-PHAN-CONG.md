@@ -104,6 +104,7 @@ Toàn bộ 4 lỗi biên dịch P0 ban đầu (`nowEpochMs`, `collectAsState`, `
 | **KHO-01** | Minh | Lọc lô cần kiểm tra từ cảnh báo hạn dùng | Kho nông sản | Chỉ hiện lô còn hàng đã hết hạn hoặc đến hạn trong 3 ngày, hạn gần nhất trước | [x] |
 | **S4-04** | **Cả 3 người** | Sau khi có bản phát hành `v1.4.0`: kiểm thử APK release cài trên điện thoại Android thật, hoàn thiện slide bảo vệ | GitHub Release `v1.4.0`, slide bảo vệ | APK cài chạy mượt trên máy thật, hoàn tất slide bảo vệ | [ ] |
 | **S4-05** | **Thiện** | Chốt phát hành `v1.4.0` (Room v8): bump `versionName/versionCode`, thêm `FarmDatabaseMigrationTest` (`2→8`, `7→8`) + test tương thích backup v7, đồng bộ toàn bộ tài liệu/ERD/schema theo Room v8 (15 bảng), tạo tag `v1.4.0` kích hoạt **Android CD** và xác minh GitHub Release + APK/AAB | `app/build.gradle.kts`, `app/src/androidTest/**`, `app/src/test/**`, `docs/**`, `README-UI.md`, tag `v1.4.0` | Android CI xanh; Android Instrumented Tests trên emulator xanh; CD tạo GitHub Release `v1.4.0` kèm APK/AAB + `SHA256SUMS.txt` | [x] |
+| **KHO-02** | Minh | Tra cứu lịch sử vật tư | Kho vật tư | Lọc theo tên và chiều nhập, xuất, giữ nguyên số dư | [x] |
 
 ---
 

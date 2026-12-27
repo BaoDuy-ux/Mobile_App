@@ -7,6 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -44,7 +45,7 @@ internal fun ExpiryBadge(lot: StockLotDetailRow, today: LocalDate) {
 
 @Composable
 internal fun WarehouseTools(farmId: String, count: Int, review: () -> Unit) {
-    var open by remember { mutableStateOf(false) }
+    var open by rememberSaveable(farmId) { mutableStateOf(false) }
     OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
         Text("Kho vật tư • Nhập và xuất")
     }
@@ -57,6 +58,17 @@ internal fun WarehouseTools(farmId: String, count: Int, review: () -> Unit) {
 private fun quantityText(value: Long) = java.math.BigDecimal.valueOf(value, 3).stripTrailingZeros().toPlainString()
 private fun dateText(time: Long) = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).toLocalDate().toString()
 
+internal fun filterSupplyHistory(moves: List<SupplyMove>, query: String, direction: Int): List<SupplyMove> {
+    val keyword = query.trim()
+    return moves.filter { move ->
+        move.name.contains(keyword, ignoreCase = true) && when (direction) {
+            1 -> move.milli > 0
+            2 -> move.milli < 0
+            else -> true
+        }
+    }
+}
+
 @Composable
 private fun SupplyDialog(farmId: String, close: () -> Unit) {
     val db = FarmDatabaseProvider.get(LocalContext.current)
@@ -66,6 +78,11 @@ private fun SupplyDialog(farmId: String, close: () -> Unit) {
     var unit by remember { mutableStateOf("kg") }
     var amount by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
+    var search by rememberSaveable(farmId) { mutableStateOf("") }
+    var direction by rememberSaveable(farmId) { mutableIntStateOf(0) }
+    val history = remember(moves, search, direction) {
+        filterSupplyHistory(moves, search, direction)
+    }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     fun save(sign: Int) {
@@ -116,7 +133,16 @@ private fun SupplyDialog(farmId: String, close: () -> Unit) {
                     }
                 }
                 Text("Lịch sử", style = MaterialTheme.typography.titleMedium)
-                moves.forEach {
+                OutlinedTextField(search, { search = it }, label = { Text("Tìm tên vật tư") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth())
+                Tabs(listOf("Tất cả", "Nhập", "Xuất"), direction) { direction = it }
+                if (search.isNotEmpty() || direction != 0) {
+                    TextButton(onClick = { search = ""; direction = 0 }) { Text("Xóa bộ lọc") }
+                }
+                if (history.isEmpty()) {
+                    Text(if (moves.isEmpty()) "Chưa có giao dịch." else "Không có giao dịch phù hợp.")
+                }
+                history.forEach {
                     Text(dateText(it.occurredAt) + " • " + it.name + " " +
                         (if (it.milli > 0) "+" else "") + quantityText(it.milli) + " " + it.unit)
                 }
