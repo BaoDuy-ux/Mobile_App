@@ -6,7 +6,7 @@
 
 1. Mở thư mục gốc của repo, đợi Gradle Sync hoàn tất (`minSdk = 26`, `compileSdk = 36`, `targetSdk = 36`, `JDK 21`).
 2. Chọn máy ảo hoặc điện thoại Android **8.0 (API 26) trở lên**.
-3. Chạy cấu hình **app** (phiên bản hiện tại: `v1.4.0`, `Room v8`).
+3. Chạy cấu hình **app** (phiên bản hiện tại: `v1.5.0`, `Room v8`).
 4. Đăng ký tài khoản mới hoặc đăng nhập (dữ liệu lưu cục bộ bảo mật bằng SHA-256 + salt và cô lập theo từng nông trại trong Room).
 
 Để xem nhanh toàn bộ 20 màn hình tham chiếu trong Android Studio, mở `ui/ScreenGallery.kt`, chọn **Split/Design** rồi **Build & Refresh** (`FarmScreenPreviewProvider` sử dụng fixture preview riêng kèm `FarmBottomNavBar` trên các tab chính; ảnh chụp đối chiếu nằm trong `ui-review/00-Splash.png` → `19-Record.png`).
