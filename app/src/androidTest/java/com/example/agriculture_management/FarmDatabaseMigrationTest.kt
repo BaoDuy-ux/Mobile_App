@@ -83,7 +83,7 @@ class FarmDatabaseMigrationTest {
             FarmDatabase.MIGRATION_7_8
         )
 
-        migrated.query("SELECT name, phone FROM app_users WHERE id = 'u1'").use { cursor ->
+        migrated.query("SELECT displayName, phone FROM app_users WHERE id = 'u1'").use { cursor ->
             cursor.moveToFirst()
             assertEquals("Thiện", cursor.getString(0))
             assertEquals("", cursor.getString(1))
