@@ -1081,21 +1081,38 @@ fun InventoryScreen(
     val roomItems = opsState?.inventory ?: emptyList()
     val stockLots = opsState?.stockLots ?: emptyList()
 
+    var reviewExpiry by rememberSaveable(farmId) { mutableStateOf(false) }
+    val today = LocalDate.now()
+    val urgent = remember(stockLots, today) { expiringLots(stockLots, today) }
+
     Page("Kho nông sản", back) {
-        if (farmId.isNotEmpty()) WarehouseTools(farmId, stockLots) { tab = 3 }
+        if (farmId.isNotEmpty()) WarehouseTools(farmId, urgent.size) {
+            tab = 3
+            reviewExpiry = true
+        }
         Tabs(
             if (operationsViewModel != null) listOf("Tất cả", "Còn hàng", "Sắp hết", "Theo lô")
             else listOf("Tất cả", "Còn hàng", "Sắp hết"),
             tab
-        ) { tab = it }
+        ) {
+            tab = it
+            reviewExpiry = false
+        }
         Spacer(Modifier.height(20.dp))
 
         if (operationsViewModel != null) {
             if (tab == 3) {
-                if (stockLots.isEmpty()) {
+                val visibleLots = if (reviewExpiry) urgent else stockLots
+                if (reviewExpiry) {
+                    Text("Đã hết hạn hoặc đến hạn trong 3 ngày", fontWeight = FontWeight.Bold)
+                    TextButton(onClick = { reviewExpiry = false }) { Text("Xem tất cả lô") }
+                }
+                if (reviewExpiry && visibleLots.isEmpty()) {
+                    Text("Không còn lô cần kiểm tra.", color = Muted)
+                } else if (visibleLots.isEmpty()) {
                     Text("Chưa có lô hàng nào trong kho.", color = Muted, modifier = Modifier.padding(vertical = 25.dp))
                 } else {
-                    stockLots.forEach { lot ->
+                    visibleLots.forEach { lot ->
                         val lotPhoto = crops.firstOrNull { it.id == lot.cropId }?.photoUri
                         FarmCard(Modifier.padding(bottom = 12.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1113,7 +1130,7 @@ fun InventoryScreen(
                                     if (farmId.isNotEmpty()) OriginButton(farmId, lot)
                                     if (!lot.expiresOn.isNullOrBlank()) {
                                         Text("Hạn dùng: ${plantingDate(lot.expiresOn)}", fontSize = 11.sp, color = Coral)
-                                        ExpiryBadge(lot)
+                                        ExpiryBadge(lot, today)
                                     }
                                 }
                             }
