@@ -40,6 +40,7 @@ import com.example.agriculture_management.data.local.dao.FieldSurveyDao
     exportSchema = true
 )
 abstract class FarmDatabase : RoomDatabase() {
+    abstract fun backupDao(): com.example.agriculture_management.data.local.dao.FarmBackupDao
     abstract fun userDao(): UserDao
     abstract fun farmDao(): FarmDao
     abstract fun plotDao(): LandPlotDao

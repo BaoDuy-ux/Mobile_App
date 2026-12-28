@@ -581,8 +581,13 @@ class FarmOperationsRepository(
         return Outcome.Ok(updated)
     }
 
-    suspend fun exportFullBackupJson(): String = backupManager.exportFullBackupJson()
+    suspend fun exportFarmBackup(farmId: String) = backupManager.exportFarm(farmId)
 
-    suspend fun restoreFromBackupJson(rawJson: String): Outcome<Unit> =
+    suspend fun restoreFarmBackup(rawJson: String, farmId: String) =
+        backupManager.restoreFarm(rawJson, farmId)
+
+    internal suspend fun exportFullBackupJson(): String = backupManager.exportFullBackupJson()
+
+    internal suspend fun restoreFromBackupJson(rawJson: String): Outcome<Unit> =
         backupManager.restoreFromBackupJson(rawJson)
 }

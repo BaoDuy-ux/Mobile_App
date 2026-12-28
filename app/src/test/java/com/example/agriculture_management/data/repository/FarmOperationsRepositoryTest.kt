@@ -69,6 +69,71 @@ class FarmOperationsRepositoryTest {
         database.close()
     }
 
+    private suspend fun createOtherFarm(db: FarmDatabase) {
+        db.userDao().insert(com.example.agriculture_management.data.local.entity.UserEntity(
+            "otherUser", "other@example.org", "Other", passwordHash = "test-only",
+            createdAt = fakeNow, updatedAt = fakeNow))
+        db.farmDao().insert(com.example.agriculture_management.data.local.entity.FarmEntity(
+            "other", "otherUser", "OtherFarm", createdAt = fakeNow, updatedAt = fakeNow))
+        PlantingRepository(db, fakeClock).ensureDefaultCrops("other")
+        db.harvestAndInventoryDao().saveSupply(com.example.agriculture_management.data.local.entity.SupplyMove(
+            "otherMove", "other", "OtherSupply", "kg", 1200, fakeNow))
+    }
+
+    @Test fun scopedBackupExcludesCredentialsAndOtherFarm() = runTest {
+        createOtherFarm(database)
+        opsRepository.recordCareActivity(plantingId, "WATER", "Tưới", "Buổi sáng")
+        val json = opsRepository.exportFarmBackup(farmId)
+        val root = JSONObject(json)
+        assertEquals(0, root.getJSONArray("users").length())
+        assertEquals(1, root.getJSONArray("farms").length())
+        assertEquals(4, root.getJSONArray("crops").length())
+        assertEquals(1, root.getJSONArray("activities").length())
+        assertEquals(0, root.getJSONArray("supply_moves").length())
+        assertTrue("passwordHash" !in json && "other@example.org" !in json && "OtherFarm" !in json)
+        assertTrue(opsRepository.restoreFarmBackup(json, "other").isRejected())
+        assertTrue(opsRepository.restoreFarmBackup(opsRepository.exportFullBackupJson(), farmId).isRejected())
+        assertEquals("test-only", database.userDao().findById("otherUser")?.passwordHash)
+    }
+
+    @Test fun scopedRestoreRejectsForeignKeysAndIncompleteFiles() = runTest {
+        createOtherFarm(database)
+        val root = JSONObject(opsRepository.exportFarmBackup(farmId))
+        root.remove("checksum")
+        assertTrue(opsRepository.restoreFarmBackup(root.toString(), farmId).isRejected())
+        root.getJSONArray("supply_moves").put(JSONObject()
+            .put("id", "otherMove").put("farmId", farmId).put("name", "OtherSupply")
+            .put("unit", "kg").put("milli", 300).put("occurredAt", fakeNow))
+        root.put("checksum", FarmBackupManager.computeTablesChecksum(root))
+        assertTrue(opsRepository.restoreFarmBackup(root.toString(), farmId).isRejected())
+        assertEquals(1200L, database.harvestAndInventoryDao().balance("other", "OtherSupply", "kg"))
+        root.put("supply_moves", JSONArray())
+        root.getJSONArray("plantings").getJSONObject(0).put("cropId", "other-crop-0")
+        root.put("checksum", FarmBackupManager.computeTablesChecksum(root))
+        assertTrue(opsRepository.restoreFarmBackup(root.toString(), farmId).isRejected())
+        assertEquals(cropId, database.plantingDao().findById(plantingId)?.cropId)
+    }
+
+    @Test fun scopedRestoreTransfersToFreshDeviceAndIsIdempotent() = runTest {
+        opsRepository.recordHarvest(farmId, plantingId, cropId, 10)
+        opsRepository.recordSaleFifo(farmId, cropName, 2, 20000L)
+        val json = opsRepository.exportFarmBackup(farmId)
+        assertEquals(Outcome.Ok(Unit), opsRepository.restoreFarmBackup(json, farmId))
+        val fresh = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(),
+            FarmDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            createOtherFarm(fresh)
+            val repo = FarmOperationsRepository(fresh, fakeClock)
+            repeat(2) { assertEquals(Outcome.Ok(Unit), repo.restoreFarmBackup(json, "other")) }
+            assertEquals(4, fresh.backupDao().crops("other").size)
+            assertEquals(8000L, fresh.harvestAndInventoryDao().getCropAvailableGrams("other", "other-crop-0"))
+            assertEquals(1, fresh.userDao().listAll().size)
+            assertEquals("otherUser", fresh.farmDao().findById("other")?.ownerId)
+        } finally {
+            fresh.close()
+        }
+    }
+
     @Test
     fun expiryAndSupplyBalancesAreScoped() = runTest {
         val dao = database.harvestAndInventoryDao()
@@ -427,6 +492,29 @@ class FarmOperationsRepositoryTest {
 
         // Arbitrary JSON without any backup tables -> must reject
         assertTrue(opsRepository.restoreFromBackupJson("""{"hello":"world"}""").isRejected())
+    }
+
+    @Test
+    fun restoreLegacyV7BackupWithoutSupplyTable_stillPassesChecksumAndRestores() = runTest {
+        opsRepository.recordExpense(farmId, plantingId, "Vật tư", "Chi cũ", 50_000L)
+        val legacy = JSONObject(opsRepository.exportFullBackupJson())
+        legacy.remove("supply_moves")
+        legacy.put("version", 7)
+        legacy.put("schemaVersion", 7)
+        legacy.put("checksum", FarmBackupManager.computeTablesChecksum(legacy))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val freshDb = Room.inMemoryDatabaseBuilder(context, FarmDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val freshOps = FarmOperationsRepository(freshDb, fakeClock)
+            assertTrue(freshOps.restoreFromBackupJson(legacy.toString()) is Outcome.Ok)
+            assertEquals(50_000L, freshOps.observeReportSummary(farmId).first().totalExpenseVnd)
+            assertTrue(freshDb.harvestAndInventoryDao().allSupplies().isEmpty())
+        } finally {
+            freshDb.close()
+        }
     }
 
     @Test

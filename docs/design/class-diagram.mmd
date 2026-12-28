@@ -69,6 +69,22 @@ classDiagram
         +complete()
         +cancel()
     }
+    class FieldSurvey {
+        +UUID id
+        +UUID plotId
+        +List<Int?> zones
+        +List<Double?> moistureZones
+        +Long? estimatedKg
+        +health() Int?
+    }
+    class SupplyMove {
+        +UUID id
+        +UUID farmId
+        +String name
+        +String unit
+        +Long milli
+        +Instant occurredAt
+    }
     class FarmService {
         +createPlot(command) Plot
         +updatePlot(command) Plot
@@ -113,6 +129,8 @@ classDiagram
     SaleItem "*" --> "1" StockLot
     Farm "1" --> "0..*" Expense
     Farm "1" --> "0..*" Reminder
+    Plot "1" --> "0..*" FieldSurvey
+    Farm "1" --> "0..*" SupplyMove
 
     FarmService ..> Plot
     FarmService ..> Planting
