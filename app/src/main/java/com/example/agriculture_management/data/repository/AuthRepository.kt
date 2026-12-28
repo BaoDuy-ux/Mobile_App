@@ -7,6 +7,8 @@ import com.example.agriculture_management.core.PasswordHasher
 import com.example.agriculture_management.data.local.database.FarmDatabase
 import com.example.agriculture_management.data.local.entity.FarmEntity
 import com.example.agriculture_management.data.local.entity.UserEntity
+import com.example.agriculture_management.data.remote.CloudAuthResult
+import com.example.agriculture_management.data.remote.FirebaseCloudSyncManager
 import com.example.agriculture_management.platform.clock.AppClock
 import com.example.agriculture_management.platform.clock.SystemAppClock
 import kotlinx.coroutines.flow.Flow
@@ -37,7 +39,8 @@ data class AuthSession(
 class AuthRepository(
     private val database: FarmDatabase,
     private val sessionStore: AuthSessionStore,
-    private val clock: AppClock = SystemAppClock
+    private val clock: AppClock = SystemAppClock,
+    private val cloudSync: FirebaseCloudSyncManager? = null
 ) {
     private val userDao = database.userDao()
     private val farmDao = database.farmDao()
@@ -74,7 +77,16 @@ class AuthRepository(
             return Outcome.Rejected(listOf(reason))
         }
 
-        return database.withTransaction {
+        var cloudUid: String? = null
+        if (cloudSync?.isAvailable == true) {
+            when (val cloudRes = cloudSync.signUp(cleanEmail, password)) {
+                is CloudAuthResult.Ok -> cloudUid = cloudRes.value
+                is CloudAuthResult.Rejected -> return Outcome.Rejected(listOf(cloudRes.message))
+                is CloudAuthResult.NetworkError -> cloudUid = null // offline-first fallback
+            }
+        }
+
+        val createdOutcome = database.withTransaction {
             if (userDao.findByEmail(cleanEmail) != null) {
                 return@withTransaction Outcome.Rejected(listOf("Email này đã được đăng ký."))
             }
@@ -83,7 +95,7 @@ class AuthRepository(
             }
 
             val now = clock.nowEpochMs()
-            val userId = "user-${UUID.randomUUID()}"
+            val userId = cloudUid ?: "user-${UUID.randomUUID()}"
             val user = UserEntity(
                 id = userId,
                 email = cleanEmail,
@@ -109,6 +121,11 @@ class AuthRepository(
             sessionStore.setCurrentUserId(userId)
             Outcome.Ok(AuthSession(user = user, farm = farm))
         }
+        if (createdOutcome is Outcome.Ok && cloudUid != null) {
+            // Best-effort initial cloud snapshot right after registration.
+            runCatching { cloudSync?.pushSnapshot(createdOutcome.value.user, createdOutcome.value.farm) }
+        }
+        return createdOutcome
     }
 
     suspend fun login(identifier: String, password: String): Outcome<AuthSession> {
@@ -116,6 +133,84 @@ class AuthRepository(
         if (cleanId.isBlank() || password.isBlank()) {
             return Outcome.Rejected(listOf("Vui lòng nhập email/số điện thoại và mật khẩu."))
         }
+        val cleanEmail = cleanId.lowercase()
+        if (cloudSync?.isAvailable == true && isValidEmail(cleanEmail)) {
+            when (val cloudRes = cloudSync.signIn(cleanEmail, password)) {
+                is CloudAuthResult.Ok -> {
+                    val uid = cloudRes.value
+                    // Restore full 15-table Room backup from Firestore if available.
+                    cloudSync.pullAndRestoreSnapshot()
+                    val now = clock.nowEpochMs()
+                    val existing = userDao.findById(uid) ?: userDao.findByEmail(cleanEmail)
+                    val session = if (existing != null) {
+                        val refreshed = existing.copy(
+                            email = cleanEmail,
+                            passwordHash = PasswordHasher.hash(password),
+                            updatedAt = now
+                        )
+                        userDao.update(refreshed)
+                        val farm = ensureFarmForUser(refreshed)
+                        AuthSession(refreshed, farm)
+                    } else {
+                        val remoteProfile = cloudSync.fetchUserProfile()
+                        val displayName = (remoteProfile?.get("displayName") as? String)?.takeIf { it.isNotBlank() }
+                            ?: cleanEmail.substringBefore('@')
+                        val phone = (remoteProfile?.get("phone") as? String).orEmpty()
+                        val farmName = (remoteProfile?.get("farmName") as? String)?.takeIf { it.isNotBlank() }
+                            ?: "Nông trại của $displayName"
+                        val farmAddress = (remoteProfile?.get("farmAddress") as? String).orEmpty()
+                        val farmId = (remoteProfile?.get("farmId") as? String)?.takeIf { it.isNotBlank() }
+                            ?: "farm-$uid"
+                        val user = UserEntity(
+                            id = uid,
+                            email = cleanEmail,
+                            displayName = displayName,
+                            phone = phone,
+                            passwordHash = PasswordHasher.hash(password),
+                            status = "ACTIVE",
+                            createdAt = now,
+                            updatedAt = now
+                        )
+                        userDao.insert(user)
+                        val farm = FarmEntity(
+                            id = farmId,
+                            ownerId = uid,
+                            name = farmName,
+                            address = farmAddress,
+                            timezone = "Asia/Bangkok",
+                            createdAt = now,
+                            updatedAt = now
+                        )
+                        farmDao.insert(farm)
+                        AuthSession(user, farm)
+                    }
+                    sessionStore.setCurrentUserId(session.user.id)
+                    return Outcome.Ok(session)
+                }
+                is CloudAuthResult.Rejected -> {
+                    // Legacy local-only account migration: allow local login & upgrade to Firebase best-effort.
+                    val localUser = userDao.findByEmail(cleanEmail)
+                    if (localUser != null && localUser.status == "ACTIVE" &&
+                        localUser.passwordHash.isNotBlank() && PasswordHasher.verify(password, localUser.passwordHash)
+                    ) {
+                        val farm = ensureFarmForUser(localUser)
+                        sessionStore.setCurrentUserId(localUser.id)
+                        runCatching {
+                            val sync = cloudSync ?: return@runCatching
+                            if (sync.signUp(cleanEmail, password) is CloudAuthResult.Ok) {
+                                sync.pushSnapshot(localUser, farm)
+                            }
+                        }
+                        return Outcome.Ok(AuthSession(localUser, farm))
+                    }
+                    return Outcome.Rejected(listOf(cloudRes.message))
+                }
+                is CloudAuthResult.NetworkError -> {
+                    // Fall back to local Room login when offline.
+                }
+            }
+        }
+
         val user = userDao.findByEmailOrPhone(cleanId)
             ?: return Outcome.Rejected(listOf("Không tìm thấy tài khoản khớp với thông tin đã nhập."))
 
@@ -139,6 +234,9 @@ class AuthRepository(
         val cleanPhone = phone.trim()
         if (cleanEmail.isBlank() || newPassword.length < 6) {
             return Outcome.Rejected(listOf("Vui lòng nhập email hợp lệ và mật khẩu mới tối thiểu 6 ký tự."))
+        }
+        if (cloudSync?.isAvailable == true && isValidEmail(cleanEmail)) {
+            cloudSync.sendPasswordResetEmail(cleanEmail)
         }
         val user = userDao.findByEmail(cleanEmail)
             ?: return Outcome.Rejected(listOf("Không tìm thấy tài khoản với email này."))
@@ -240,6 +338,7 @@ class AuthRepository(
     }
 
     fun logout() {
+        cloudSync?.signOut()
         sessionStore.setCurrentUserId(null)
     }
 

@@ -33,7 +33,7 @@ data class FarmLog(
 data class Product(val name: String, val quantity: Int)
 data class Reminder(val title: String, val land: String, val date: String, val done: Boolean = false)
 
-val cropNames = listOf("Rau cải", "Rau muống", "Cà chua", "Ớt", "Khác")
+val cropNames = listOf("Rau cải", "Rau muống", "Cà chua", "Ớt")
 fun number(value: Int): String = NumberFormat.getIntegerInstance(Locale.forLanguageTag("vi-VN")).format(value)
 fun number(value: Long): String = NumberFormat.getIntegerInstance(Locale.forLanguageTag("vi-VN")).format(value)
 fun today(): String = LocalDate.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))

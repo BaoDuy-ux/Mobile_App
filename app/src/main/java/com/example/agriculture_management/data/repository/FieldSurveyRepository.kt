@@ -22,9 +22,15 @@ class FieldSurveyRepository(
         scores: List<Int?>,
         note: String,
         estimatedKg: Long?,
-        moisture: List<Double?> = List(9) { null }
+        moisture: List<Double?> = List(scores.size) { null },
+        cropId: String? = null,
+        gridRows: Int = 3,
+        gridCols: Int = gridRows
     ): Outcome<Unit> {
-        if (scores.size != 9 || moisture.size != 9 ||
+        val count = gridRows * gridCols
+        if (gridRows !in SUPPORTED_GRID_RANGE ||
+            gridCols !in SUPPORTED_GRID_RANGE ||
+            scores.size != count || moisture.size != count ||
             scores.any { it != null && it !in 0..100 } ||
             moisture.any { it != null && it !in 0.0..100.0 } ||
             (scores.all { it == null } && moisture.all { it == null })
@@ -34,10 +40,17 @@ class FieldSurveyRepository(
         if (estimatedKg != null && estimatedKg <= 0L) {
             return Outcome.Rejected(listOf("Sản lượng dự kiến phải lớn hơn 0 kg."))
         }
+        val cleanCropId = cropId?.trim()?.ifBlank { null }
         return database.withTransaction {
             val plot = database.plotDao().findById(plotId)
             if (plot == null || plot.farmId != farmId) {
                 return@withTransaction Outcome.Rejected(listOf("Thửa đất không còn khả dụng."))
+            }
+            if (cleanCropId != null) {
+                val crop = database.cropDao().findAnyById(cleanCropId)
+                if (crop == null || crop.farmId != farmId) {
+                    return@withTransaction Outcome.Rejected(listOf("Loại cây trồng không thuộc nông trại hiện tại."))
+                }
             }
             database.fieldSurveyDao().upsert(
                 FieldSurveyEntity(
@@ -48,10 +61,17 @@ class FieldSurveyRepository(
                     estimatedKg = estimatedKg,
                     observedAt = clock.nowEpochMs(),
                     moistureZones = moisture.takeIf { samples -> samples.any { it != null } }
-                        ?.joinToString(",") { it?.toString().orEmpty() }
+                        ?.joinToString(",") { it?.toString().orEmpty() },
+                    cropId = cleanCropId,
+                    gridRows = gridRows,
+                    gridCols = gridCols
                 )
             )
             Outcome.Ok(Unit)
         }
+    }
+
+    companion object {
+        val SUPPORTED_GRID_RANGE = 2..6
     }
 }

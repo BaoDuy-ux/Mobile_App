@@ -106,7 +106,7 @@ class PlantingRepositoryTest {
         repository.ensureDefaultCrops(farmId)
         repository.ensureDefaultCrops(farmId)
         val crops = repository.observeCrops(farmId).first()
-        assertEquals(5, crops.size)
+        assertEquals(4, crops.size)
         assertEquals(5, crops.map { it.id }.distinct().size)
     }
 }

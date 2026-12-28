@@ -3,6 +3,7 @@ package com.example.agriculture_management.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -37,7 +38,9 @@ import com.example.agriculture_management.data.local.dao.ActivityRecordRow
 import com.example.agriculture_management.data.local.dao.ReminderRow
 import com.example.agriculture_management.data.local.entity.FieldSurveyEntity
 import com.example.agriculture_management.data.repository.FarmRecordStatus
+import com.example.agriculture_management.domain.model.CropOption
 import com.example.agriculture_management.domain.model.PlantingSummary
+import com.example.agriculture_management.domain.model.SplitPlotPart
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -80,12 +83,15 @@ internal fun FieldMonitorScreen(
     editPhoto: () -> Unit,
     startPlanting: () -> Unit,
     openLogs: () -> Unit,
-    saveSurvey: suspend (List<Int?>, List<Double?>, String, Long?) -> Outcome<Unit>,
+    saveSurvey: suspend (List<Int?>, List<Double?>, String, Long?, String?, Int, Int) -> Outcome<Unit>,
     deleteSurvey: suspend (String) -> Unit,
     water: (Int, String, () -> Unit) -> Unit,
     addTask: (String, Long, () -> Unit) -> Unit,
     moveTask: (String, String) -> Unit,
-    postpone: (String) -> Unit
+    postpone: (String) -> Unit,
+    plantings: List<PlantingSummary> = listOfNotNull(planting),
+    crops: List<CropOption> = emptyList(),
+    onSplitPlot: ((List<SplitPlotPart>) -> Unit)? = null
 ) {
     val colors = FarmColors
     val context = LocalContext.current
@@ -93,8 +99,11 @@ internal fun FieldMonitorScreen(
     var tab by rememberSaveable(land.id) { mutableIntStateOf(0) }
     var selectedVisit by rememberSaveable(land.id) { mutableStateOf<String?>(null) }
     var selectedZone by rememberSaveable(land.id) { mutableIntStateOf(-1) }
+    var selectedCropId by rememberSaveable(land.id) { mutableStateOf<String?>(null) }
+    var surveyInitialCropId by rememberSaveable(land.id) { mutableStateOf<String?>(null) }
     var showAllActivity by rememberSaveable(land.id) { mutableStateOf(false) }
     var dialog by rememberSaveable(land.id) { mutableStateOf("") }
+    var splitDialog by rememberSaveable(land.id) { mutableStateOf(false) }
     var mapOpen by rememberSaveable(land.id) { mutableStateOf(false) }
     var photoOpen by rememberSaveable(land.id) { mutableStateOf(false) }
     var boundsDialog by rememberSaveable(land.id) { mutableStateOf(false) }
@@ -102,19 +111,57 @@ internal fun FieldMonitorScreen(
     val photo = rememberAerialPhoto(land.photo)
     val prefs = remember(context) { context.getSharedPreferences("field_photo_bounds", android.content.Context.MODE_PRIVATE) }
     val boundsKey = "${land.id}:${land.photo}"
+    val legacyGridKey = "grid:${land.id}"
+    val rowsKey = "rows:${land.id}"
+    val colsKey = "cols:${land.id}"
     var bounds by remember(boundsKey) { mutableStateOf(SurveyBounds.decode(prefs.getString(boundsKey, null))) }
+    var gridRows by remember(rowsKey) {
+        mutableIntStateOf(prefs.getInt(rowsKey, prefs.getInt(legacyGridKey, 3)).coerceIn(2, 6))
+    }
+    var gridCols by remember(colsKey) {
+        mutableIntStateOf(prefs.getInt(colsKey, prefs.getInt(legacyGridKey, 3)).coerceIn(2, 6))
+    }
     val camera = rememberTerrainCamera(land.id)
     var overlay by rememberSaveable(land.id) { mutableStateOf(true) }
     var menu by remember { mutableStateOf(false) }
     var deletingId by rememberSaveable(land.id) { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf(false) }
-    val mostRecent = surveys.firstOrNull()
-    val visited = surveys.firstOrNull { it.id == selectedVisit } ?: surveys.firstOrNull { visit ->
-        if (moistureLayer) visit.moisture().any { it != null } else visit.scores().any { it != null }
+
+    val cropNameById = remember(plantings, crops) {
+        buildMap {
+            crops.forEach { put(it.id, it.name) }
+            plantings.forEach { putIfAbsent(it.cropId, it.cropName) }
+        }
     }
+    val cropChoices = remember(plantings, surveys, crops) {
+        val ordered = LinkedHashMap<String, String>()
+        plantings.filter { it.status == "ACTIVE" || it.status == "PLANNED" }
+            .forEach { ordered.putIfAbsent(it.cropId, it.cropName) }
+        plantings.forEach { ordered.putIfAbsent(it.cropId, it.cropName) }
+        surveys.mapNotNull { it.cropId }.forEach { id ->
+            ordered.putIfAbsent(id, cropNameById[id] ?: "Cây trồng")
+        }
+        if (ordered.isEmpty()) {
+            crops.forEach { ordered.putIfAbsent(it.id, it.name) }
+        }
+        ordered.entries.map { it.key to it.value }
+    }
+    val selectedCropName = selectedCropId?.let { id -> cropChoices.firstOrNull { it.first == id }?.second ?: cropNameById[id] }
+    val filteredSurveys = remember(surveys, moistureLayer, selectedCropId) {
+        if (!moistureLayer && selectedCropId != null) surveys.filter { it.cropId == selectedCropId }
+        else surveys
+    }
+    val mostRecent = surveys.firstOrNull()
+    val explicitVisit = selectedVisit?.let { id -> filteredSurveys.firstOrNull { it.id == id } }
+    val visited = explicitVisit ?: filteredSurveys.firstOrNull { visit ->
+        visit.normalizedRows() == gridRows && visit.normalizedCols() == gridCols &&
+            (if (moistureLayer) visit.moisture().any { it != null } else visit.scores().any { it != null })
+    }
+    val displayRows = explicitVisit?.normalizedRows() ?: gridRows
+    val displayCols = explicitVisit?.normalizedCols() ?: gridCols
     val mapValues = if (moistureLayer) visited?.moisture().orEmpty()
         else visited?.scores()?.map { it?.toDouble() }.orEmpty()
-    val layerTitle = if (moistureLayer) "Độ ẩm đất" else "Sức khỏe cây"
+    val layerTitle = if (moistureLayer) "Độ ẩm đất" else selectedCropName?.let { "Sức khỏe · $it" } ?: "Sức khỏe cây"
     val latestMoisture = surveys.firstOrNull { survey -> survey.moisture().any { it != null } }
     val moistureValues = if (moistureLayer) mapValues.filterNotNull() else latestMoisture?.moisture()?.filterNotNull().orEmpty()
     val moistureMean = moistureValues.takeIf { it.isNotEmpty() }?.average()
@@ -123,11 +170,25 @@ internal fun FieldMonitorScreen(
     fun changeLayer(moisture: Boolean) {
         if (moistureLayer != moisture) selectedVisit = null
         moistureLayer = moisture
+        selectedZone = -1
         overlay = true
     }
-    fun saveBounds(chosen: SurveyBounds) {
-        bounds = chosen
+    fun changeGridDims(nextRows: Int, nextCols: Int) {
+        val r = nextRows.coerceIn(2, 6)
+        val c = nextCols.coerceIn(2, 6)
+        gridRows = r
+        gridCols = c
+        selectedVisit = null
         selectedZone = -1
+        prefs.edit().putInt(rowsKey, r).putInt(colsKey, c).apply()
+    }
+    fun openSurveyDialog(cropId: String? = selectedCropId) {
+        surveyInitialCropId = cropId
+        dialog = "survey"
+    }
+    fun saveBounds(chosen: SurveyBounds, nextRows: Int, nextCols: Int) {
+        bounds = chosen
+        changeGridDims(nextRows, nextCols)
         prefs.edit().putString(boundsKey, chosen.encode()).apply()
         boundsDialog = false
     }
@@ -148,6 +209,9 @@ internal fun FieldMonitorScreen(
                 IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Tùy chọn thửa đất") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Quản lý thửa và mùa vụ") }, onClick = { menu = false; manage() })
+                    if (onSplitPlot != null && land.area >= 2) {
+                        DropdownMenuItem(text = { Text("Chia nhỏ thửa đất") }, onClick = { menu = false; splitDialog = true })
+                    }
                     DropdownMenuItem(text = { Text("Đổi ảnh trên cao") }, onClick = { menu = false; editPhoto() })
                     DropdownMenuItem(text = { Text("Căn vùng khảo sát") }, onClick = { menu = false; boundsDialog = true })
                     if (land.photo.isNotBlank()) {
@@ -159,7 +223,8 @@ internal fun FieldMonitorScreen(
         }
         FieldTerrainView(camera, photo, bounds, mapValues, overlay, selectedZone, Modifier.fillMaxWidth().height(276.dp),
             onZone = { selectedZone = it }, onExpand = { mapOpen = true }, onToggle = { overlay = !overlay },
-            onBounds = { boundsDialog = true }, layerTitle = layerTitle)
+            onBounds = { boundsDialog = true }, layerTitle = layerTitle,
+            gridRows = displayRows, gridCols = displayCols, onGridSizeChange = ::changeGridDims)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             ReferenceChip("Sức khỏe cây", !moistureLayer, { changeLayer(false) }, Modifier.weight(1f))
             ReferenceChip("Độ ẩm đất", moistureLayer, { changeLayer(true) }, Modifier.weight(1f))
@@ -167,12 +232,57 @@ internal fun FieldMonitorScreen(
                 Icon(Icons.Outlined.AddPhotoAlternate, "Gắn ảnh trên cao", tint = colors.accent)
             }
         }
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Lưới: ${displayRows}×${displayCols}", fontSize = 11.sp, color = colors.muted)
+            listOf(3, 4, 5).forEach { sizeOption ->
+                ReferenceChip(
+                    "${sizeOption}×${sizeOption} (${sizeOption * sizeOption})",
+                    displayRows == sizeOption && displayCols == sizeOption,
+                    { changeGridDims(sizeOption, sizeOption) },
+                    Modifier.widthIn(min = 74.dp)
+                )
+            }
+            ReferenceChip(
+                "Chỉnh ô & vùng",
+                false,
+                { boundsDialog = true },
+                Modifier.widthIn(min = 96.dp)
+            )
+        }
+        if (!moistureLayer && cropChoices.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ReferenceChip(
+                    "Tất cả cây",
+                    selectedCropId == null,
+                    { selectedCropId = null; selectedVisit = null; selectedZone = -1 },
+                    Modifier.widthIn(min = 82.dp)
+                )
+                cropChoices.forEach { (id, name) ->
+                    val latestCropScore = surveys.firstOrNull { it.cropId == id && it.health() != null }?.health()
+                    val chipText = if (latestCropScore != null) "$name ($latestCropScore%)" else name
+                    ReferenceChip(
+                        chipText,
+                        selectedCropId == id,
+                        { selectedCropId = id; selectedVisit = null; selectedZone = -1 },
+                        Modifier.widthIn(min = 76.dp)
+                    )
+                }
+            }
+        }
         if (selectedZone >= 0) {
             val score = mapValues.getOrNull(selectedZone)
-            Text("Khu ${terrainZoneName(selectedZone)} · $layerTitle · ${score?.let(::formatSurveyValue) ?: "Chưa có số đo"}",
+            Text("Khu ${terrainZoneName(selectedZone, displayCols)} · $layerTitle · ${score?.let(::formatSurveyValue) ?: "Chưa có số đo"}",
                 fontSize = 12.sp, color = colors.muted)
         } else if (overlay && visited != null) {
-            Text("${mapValues.count { it != null }}/9 khu có số đo · ${fieldDate(visited.observedAt)}", fontSize = 11.sp, color = colors.muted)
+            Text("${mapValues.count { it != null }}/${displayRows * displayCols} khu có số đo · ${fieldDate(visited.observedAt)}", fontSize = 11.sp, color = colors.muted)
         }
         if (moistureLayer) {
             ReferenceCard(Modifier.fillMaxWidth()) {
@@ -183,7 +293,7 @@ internal fun FieldMonitorScreen(
                             Text("Độ ẩm đất", fontSize = 13.sp, color = colors.muted)
                             Text(moistureMean?.let(::formatSurveyValue) ?: "Chưa có số đo", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = colors.text)
                         }
-                        TextButton(onClick = { dialog = "survey" }) { Text("Ghi độ ẩm") }
+                        TextButton(onClick = { openSurveyDialog(selectedCropId) }) { Text("Ghi độ ẩm") }
                     }
                     if (nextWater != null) Text("Lịch tưới · ${fieldDate(nextWater.dueAt)}", color = colors.muted, fontSize = 11.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -214,9 +324,52 @@ internal fun FieldMonitorScreen(
             Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 when (tab) {
                     0 -> {
-                        FieldHealth(surveys)
+                        if (cropChoices.isNotEmpty()) {
+                            Text("Sức khỏe từng loại cây", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            cropChoices.forEach { (cId, cName) ->
+                                val cropVisits = surveys.filter { it.cropId == cId && it.health() != null }
+                                val latestScore = cropVisits.firstOrNull()?.health()
+                                val delta = cropVisits.getOrNull(1)?.health()?.let { prev -> latestScore?.minus(prev) }
+                                val isSelected = selectedCropId == cId && !moistureLayer
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (isSelected) colors.accent.copy(alpha = .12f) else colors.soft)
+                                        .clickable {
+                                            moistureLayer = false
+                                            selectedCropId = if (selectedCropId == cId) null else cId
+                                            selectedVisit = null
+                                            selectedZone = -1
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(cName, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
+                                        Text(
+                                            if (latestScore != null) {
+                                                val diffText = delta?.let { " (${if (it >= 0) "+" else ""}$it)" }.orEmpty()
+                                                "$latestScore% · ${healthLabel(latestScore)}$diffText"
+                                            } else "Chưa chấm điểm",
+                                            fontSize = 11.sp,
+                                            color = if (latestScore != null) colors.accent else colors.muted
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = { openSurveyDialog(cId) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                    ) { Text("Chấm điểm", fontSize = 11.sp) }
+                                }
+                            }
+                            HorizontalDivider(color = colors.border)
+                        }
+                        FieldHealth(
+                            filteredSurveys,
+                            title = selectedCropName?.let { "Chỉ số sức khỏe · $it" } ?: "Chỉ số sức khỏe cây"
+                        )
                         mostRecent?.estimatedKg?.let { Text("Sản lượng dự kiến · ${number(it)} kg", color = colors.muted, fontSize = 12.sp) }
-                        if (mostRecent == null) TextButton(onClick = { dialog = "survey" }) { Text("Tạo khảo sát đầu tiên") }
+                        if (mostRecent == null) TextButton(onClick = { openSurveyDialog(selectedCropId) }) { Text("Tạo khảo sát đầu tiên") }
                     }
                     1 -> {
                         FieldIrrigationChart(irrigation)
@@ -231,15 +384,19 @@ internal fun FieldMonitorScreen(
                     2 -> {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Lịch sử khảo sát", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                            TextButton(onClick = { dialog = "survey" }) { Text("Thêm khảo sát") }
+                            TextButton(onClick = { openSurveyDialog(selectedCropId) }) { Text("Thêm khảo sát") }
                         }
-                        if (surveys.isEmpty()) Text("Nhập kết quả 0–100 cho từng khu đã khảo sát.", color = colors.muted, fontSize = 12.sp)
-                        surveys.take(12).forEach { survey ->
+                        if (filteredSurveys.isEmpty()) Text("Nhập kết quả 0–100 cho từng khu đã khảo sát.", color = colors.muted, fontSize = 12.sp)
+                        filteredSurveys.take(15).forEach { survey ->
+                            val surveyCropLabel = survey.cropId?.let { cropNameById[it] } ?: "Toàn thửa"
+                            val sr = survey.normalizedRows()
+                            val sc = survey.normalizedCols()
                             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                                 .background(if (survey.id == visited?.id) colors.accent.copy(alpha = .11f) else Color.Transparent)
-                                .clickable { selectedVisit = survey.id; overlay = true }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
+                                .clickable { selectedVisit = survey.id; overlay = true; selectedZone = -1 }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(fieldDate(survey.observedAt), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("$surveyCropLabel · Lưới ${sr}×${sc}", fontSize = 10.sp, color = colors.accent)
                                     if (survey.note.isNotBlank()) Text(survey.note, color = colors.muted, fontSize = 11.sp)
                                 }
                                 val summary = if (moistureLayer) survey.moisture().filterNotNull().takeIf { it.isNotEmpty() }?.average()
@@ -267,7 +424,14 @@ internal fun FieldMonitorScreen(
         ReferenceCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp)) {
                 val timeline = activities.map { Triple(it.performedAt, it.title, it.note) } +
-                    surveys.map { Triple(it.observedAt, "Khảo sát thửa đất", it.health()?.let { score -> "$score% · ${healthLabel(score)}" }.orEmpty()) }
+                    surveys.map { s ->
+                        val cLabel = s.cropId?.let { cropNameById[it] }?.let { " · $it" }.orEmpty()
+                        Triple(
+                            s.observedAt,
+                            "Khảo sát thửa đất$cLabel",
+                            s.health()?.let { score -> "$score% · ${healthLabel(score)}" }.orEmpty()
+                        )
+                    }
                 if (timeline.isEmpty()) Text("Chưa có hoạt động nào.", color = colors.muted, fontSize = 12.sp)
                 val visible = timeline.sortedByDescending { it.first }.let { if (showAllActivity) it else it.take(5) }
                 visible.forEachIndexed { index, entry ->
@@ -290,20 +454,34 @@ internal fun FieldMonitorScreen(
                 }
                 FieldTerrainView(camera, photo, bounds, mapValues, overlay, selectedZone, Modifier.fillMaxWidth().weight(1f),
                     onZone = { selectedZone = it }, onExpand = { mapOpen = false }, onToggle = { overlay = !overlay },
-                    onBounds = { boundsDialog = true }, layerTitle = layerTitle, expanded = true)
+                    onBounds = { boundsDialog = true }, layerTitle = layerTitle, expanded = true,
+                    gridRows = displayRows, gridCols = displayCols, onGridSizeChange = ::changeGridDims)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ReferenceChip("Sức khỏe cây", !moistureLayer, { changeLayer(false) }, Modifier.weight(1f))
                     ReferenceChip("Độ ẩm đất", moistureLayer, { changeLayer(true) }, Modifier.weight(1f))
                 }
                 val zoneSummary = if (selectedZone >= 0) {
                     val score = mapValues.getOrNull(selectedZone)?.let(::formatSurveyValue) ?: "Chưa có số đo"
-                    "Khu ${terrainZoneName(selectedZone)} · $layerTitle · $score"
+                    "Khu ${terrainZoneName(selectedZone, displayCols)} · $layerTitle · $score"
                 } else "Chạm vào một khu để xem số đo."
                 Text(zoneSummary, color = colors.text, fontSize = 12.sp)
             }
         }
     }
-    if (boundsDialog) SurveyBoundsDialog(photo, bounds, onDismiss = { boundsDialog = false }, onSave = ::saveBounds)
+    if (boundsDialog) SurveyBoundsDialog(photo, bounds, initialRows = gridRows, initialCols = gridCols, onDismiss = { boundsDialog = false }, onSave = ::saveBounds)
+    if (splitDialog && onSplitPlot != null) {
+        val occupiedArea = plantings.filter { it.status == "ACTIVE" || it.status == "PLANNED" }.sumOf { it.areaM2x100 }
+        SplitPlotDialog(
+            land = land,
+            occupiedAreaM2x100 = occupiedArea,
+            saving = saving,
+            onDismiss = { splitDialog = false },
+            onConfirm = { parts ->
+                onSplitPlot(parts)
+                splitDialog = false
+            }
+        )
+    }
     if (photoOpen) {
         Dialog(onDismissRequest = { photoOpen = false }) {
             Column(Modifier.fillMaxWidth().farmGlass(colors).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -341,12 +519,18 @@ internal fun FieldMonitorScreen(
     }
     when (dialog) {
         "survey" -> SurveyDialog(
-            previous = mostRecent,
+            surveys = surveys,
+            cropChoices = cropChoices,
+            initialCropId = surveyInitialCropId,
+            initialRows = gridRows,
+            initialCols = gridCols,
             startInMoisture = moistureLayer,
             dismiss = { dialog = "" },
             save = saveSurvey,
-            onSaved = { moisture ->
+            onSaved = { moisture, savedCropId, savedRows, savedCols ->
                 selectedVisit = null
+                if (!moisture) selectedCropId = savedCropId
+                changeGridDims(savedRows, savedCols)
                 changeLayer(moisture)
                 tab = 2
                 dialog = ""
@@ -387,12 +571,12 @@ private fun FieldTimelineRow(title: String, time: String, note: String, icon: an
 }
 
 @Composable
-private fun FieldHealth(values: List<FieldSurveyEntity>) {
+private fun FieldHealth(values: List<FieldSurveyEntity>, title: String = "Chỉ số sức khỏe cây") {
     val points = values.take(8).mapNotNull { item -> item.health()?.let { item.observedAt to it } }.reversed()
     val colors = FarmColors
     val latest = points.lastOrNull()?.second
     val delta = points.getOrNull(points.size - 2)?.let { latest?.minus(it.second) }
-    Text("Chỉ số sức khỏe cây", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
     if (latest == null) {
         Text("Chưa có khảo sát để tính chỉ số.", color = colors.muted, fontSize = 12.sp)
         return
@@ -445,52 +629,178 @@ private fun formatSurveyValue(value: Double): String =
 
 @Composable
 private fun SurveyDialog(
-    previous: FieldSurveyEntity?,
+    surveys: List<FieldSurveyEntity>,
+    cropChoices: List<Pair<String, String>>,
+    initialCropId: String?,
+    initialRows: Int,
+    initialCols: Int,
     startInMoisture: Boolean,
     dismiss: () -> Unit,
-    save: suspend (List<Int?>, List<Double?>, String, Long?) -> Outcome<Unit>,
-    onSaved: (Boolean) -> Unit
+    save: suspend (List<Int?>, List<Double?>, String, Long?, String?, Int, Int) -> Outcome<Unit>,
+    onSaved: (Boolean, String?, Int, Int) -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val colors = FarmColors
+    val defaultCropId = initialCropId?.takeIf { id -> cropChoices.any { it.first == id } }
+        ?: if (!startInMoisture) cropChoices.firstOrNull()?.first else null
     var moistureMode by rememberSaveable { mutableStateOf(startInMoisture) }
-    var scoresDraft by rememberSaveable { mutableStateOf(List(9) { "" }) }
-    var moistureDraft by rememberSaveable { mutableStateOf(List(9) { "" }) }
+    var chosenCropId by rememberSaveable { mutableStateOf(defaultCropId) }
+    var gridRows by rememberSaveable { mutableIntStateOf(initialRows.coerceIn(2, 6)) }
+    var gridCols by rememberSaveable { mutableIntStateOf(initialCols.coerceIn(2, 6)) }
+    val zoneCount = gridRows * gridCols
+    var scoresDraft by rememberSaveable { mutableStateOf(List(zoneCount) { "" }) }
+    var moistureDraft by rememberSaveable { mutableStateOf(List(zoneCount) { "" }) }
+    var quickScore by rememberSaveable { mutableStateOf("") }
     var note by rememberSaveable { mutableStateOf("") }
     var estimated by rememberSaveable { mutableStateOf("") }
     var error by rememberSaveable { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
+
+    fun resizeDraft(nextRows: Int, nextCols: Int) {
+        val r = nextRows.coerceIn(2, 6)
+        val c = nextCols.coerceIn(2, 6)
+        val nextCount = r * c
+        scoresDraft = List(nextCount) { i -> scoresDraft.getOrElse(i) { "" } }
+        moistureDraft = List(nextCount) { i -> moistureDraft.getOrElse(i) { "" } }
+        gridRows = r
+        gridCols = c
+        error = ""
+    }
+
+    val previous = remember(surveys, chosenCropId, moistureMode) {
+        if (!moistureMode && chosenCropId != null) {
+            surveys.firstOrNull { it.cropId == chosenCropId && it.scores().any { s -> s != null } }
+                ?: surveys.firstOrNull()
+        } else {
+            surveys.firstOrNull()
+        }
+    }
     val values = if (moistureMode) moistureDraft else scoresDraft
     AlertDialog(
         onDismissRequest = { if (!saving) dismiss() },
         title = { Text("Khảo sát thửa đất") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ReferenceChip("Sức khỏe cây", !moistureMode, { moistureMode = false }, Modifier.weight(1f))
+                    ReferenceChip("Sức khỏe cây", !moistureMode, { moistureMode = false; if (chosenCropId == null) chosenCropId = cropChoices.firstOrNull()?.first }, Modifier.weight(1f))
                     ReferenceChip("Độ ẩm đất", moistureMode, { moistureMode = true }, Modifier.weight(1f))
                 }
-                Text(if (moistureMode) "Nhập phần trăm độ ẩm đã đo ở từng vùng. Ví dụ 26,7." else "Chấm sức khỏe cây từ 0–100 theo từng vùng đã quan sát.", fontSize = 12.sp)
+                if (cropChoices.isNotEmpty()) {
+                    Text("Loại cây trồng", fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (moistureMode) {
+                            ReferenceChip("Toàn thửa", chosenCropId == null, { chosenCropId = null }, Modifier.widthIn(min = 78.dp))
+                        }
+                        cropChoices.forEach { (id, name) ->
+                            ReferenceChip(name, chosenCropId == id, { chosenCropId = id }, Modifier.widthIn(min = 72.dp))
+                        }
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(colors.soft).padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Hàng", fontSize = 11.sp, color = colors.muted, modifier = Modifier.padding(start = 4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { resizeDraft(gridRows - 1, gridCols) }, enabled = gridRows > 2, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Outlined.Remove, "Giảm hàng", Modifier.size(14.dp))
+                            }
+                            Text("$gridRows", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            IconButton(onClick = { resizeDraft(gridRows + 1, gridCols) }, enabled = gridRows < 6, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Outlined.Add, "Tăng hàng", Modifier.size(14.dp))
+                            }
+                        }
+                    }
+                    Row(
+                        Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(colors.soft).padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Cột", fontSize = 11.sp, color = colors.muted, modifier = Modifier.padding(start = 4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { resizeDraft(gridRows, gridCols - 1) }, enabled = gridCols > 2, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Outlined.Remove, "Giảm cột", Modifier.size(14.dp))
+                            }
+                            Text("$gridCols", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            IconButton(onClick = { resizeDraft(gridRows, gridCols + 1) }, enabled = gridCols < 6, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Outlined.Add, "Tăng cột", Modifier.size(14.dp))
+                            }
+                        }
+                    }
+                }
+                Text(
+                    if (moistureMode) "Nhập phần trăm độ ẩm đã đo ở từng vùng ($zoneCount ô). Ví dụ 26,7."
+                    else "Chấm sức khỏe cây từ 0–100 cho từng khu ($zoneCount ô) hoặc chấm nhanh toàn bộ.",
+                    fontSize = 12.sp
+                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = quickScore,
+                        onValueChange = { input ->
+                            quickScore = if (moistureMode) input.replace(',', '.').filter { it.isDigit() || it == '.' }.take(5)
+                            else input.filter(Char::isDigit).take(3)
+                        },
+                        label = { Text(if (moistureMode) "Áp dụng nhanh (%)" else "Điểm nhanh (0–100)", fontSize = 11.sp) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = if (moistureMode) KeyboardType.Decimal else KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = {
+                        val valid = if (moistureMode) quickScore.toDoubleOrNull()?.let { it in 0.0..100.0 } == true
+                        else quickScore.toIntOrNull()?.let { it in 0..100 } == true
+                        if (valid) {
+                            val filled = List(zoneCount) { quickScore }
+                            if (moistureMode) moistureDraft = filled else scoresDraft = filled
+                            error = ""
+                        } else {
+                            error = "Nhập giá trị hợp lệ từ 0 đến 100 để áp dụng."
+                        }
+                    }) { Text("Áp dụng") }
+                }
                 if (previous != null) TextButton(onClick = {
-                    if (moistureMode) moistureDraft = List(9) { previous.moisture().getOrNull(it)?.toString().orEmpty() }
-                    else scoresDraft = List(9) { previous.scores().getOrNull(it)?.toString().orEmpty() }
-                }) { Text("Dùng số liệu lần trước") }
-                repeat(3) { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        repeat(3) { col ->
-                            val index = row * 3 + col
-                            OutlinedTextField(
-                                values[index],
-                                { input ->
-                                    val clean = if (moistureMode) input.replace(',', '.').filter { it.isDigit() || it == '.' }.take(5)
+                    val pr = previous.normalizedRows()
+                    val pc = previous.normalizedCols()
+                    resizeDraft(pr, pc)
+                    if (moistureMode) moistureDraft = List(pr * pc) { previous.moisture().getOrNull(it)?.toString().orEmpty() }
+                    else scoresDraft = List(pr * pc) { previous.scores().getOrNull(it)?.toString().orEmpty() }
+                }) { Text("Dùng số liệu lần trước (${previous.normalizedRows()}×${previous.normalizedCols()})") }
+                Column(
+                    Modifier.fillMaxWidth().then(if (gridCols >= 4) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    repeat(gridRows) { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            repeat(gridCols) { col ->
+                                val index = row * gridCols + col
+                                val fieldModifier = if (gridCols >= 4) Modifier.width(68.dp) else Modifier.weight(1f)
+                                OutlinedTextField(
+                                    values.getOrElse(index) { "" },
+                                    { input ->
+                                        val clean = if (moistureMode) input.replace(',', '.').filter { it.isDigit() || it == '.' }.take(5)
                                         else input.filter(Char::isDigit).take(3)
-                                    val changed = values.toMutableList().apply { set(index, clean) }
-                                    if (moistureMode) moistureDraft = changed else scoresDraft = changed
-                                },
-                                label = { Text(terrainZoneName(index)) },
-                                modifier = Modifier.weight(1f),
-                                keyboardOptions = KeyboardOptions(keyboardType = if (moistureMode) KeyboardType.Decimal else KeyboardType.Number),
-                                singleLine = true
-                            )
+                                        val changed = List(zoneCount) { i -> values.getOrElse(i) { "" } }
+                                            .toMutableList().apply { set(index, clean) }
+                                        if (moistureMode) moistureDraft = changed else scoresDraft = changed
+                                    },
+                                    label = { Text(terrainZoneName(index, gridCols), fontSize = 11.sp) },
+                                    modifier = fieldModifier,
+                                    keyboardOptions = KeyboardOptions(keyboardType = if (moistureMode) KeyboardType.Decimal else KeyboardType.Number),
+                                    singleLine = true
+                                )
+                            }
                         }
                     }
                 }
@@ -502,9 +812,9 @@ private fun SurveyDialog(
         },
         confirmButton = {
             TextButton(enabled = !saving, onClick = {
-                val scores = scoresDraft.map(String::toIntOrNull)
-                val moisture = moistureDraft.map(String::toDoubleOrNull)
-                if (moistureDraft.indices.any { moistureDraft[it].isNotBlank() && moisture[it] == null } ||
+                val scores = List(zoneCount) { i -> scoresDraft.getOrElse(i) { "" }.toIntOrNull() }
+                val moisture = List(zoneCount) { i -> moistureDraft.getOrElse(i) { "" }.toDoubleOrNull() }
+                if (moistureDraft.indices.any { it < zoneCount && moistureDraft[it].isNotBlank() && moisture[it] == null } ||
                     scores.any { it != null && it !in 0..100 } || moisture.any { it != null && it !in 0.0..100.0 } ||
                     (scores.all { it == null } && moisture.all { it == null })
                 ) {
@@ -514,8 +824,13 @@ private fun SurveyDialog(
                 saving = true
                 scope.launch {
                     try {
-                        when (val outcome = save(scores, moisture, note, estimated.toLongOrNull())) {
-                            is Outcome.Ok -> onSaved(moisture.any { it != null } && (moistureMode || scores.all { it == null }))
+                        when (val outcome = save(scores, moisture, note, estimated.toLongOrNull(), chosenCropId, gridRows, gridCols)) {
+                            is Outcome.Ok -> onSaved(
+                                moisture.any { it != null } && (moistureMode || scores.all { it == null }),
+                                chosenCropId,
+                                gridRows,
+                                gridCols
+                            )
                             is Outcome.Rejected -> error = outcome.reasons.joinToString("\n")
                         }
                     } catch (cancelled: CancellationException) {

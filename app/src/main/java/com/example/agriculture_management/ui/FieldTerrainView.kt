@@ -11,11 +11,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -45,6 +48,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 internal class TerrainCamera(yaw: Float = -.27f, pitch: Float = .91f, zoom: Float = 1f) {
@@ -83,13 +88,46 @@ internal fun rememberTerrainCamera(plotId: String): TerrainCamera =
     rememberSaveable(plotId, saver = TerrainCamera.Saver) { TerrainCamera() }
 
 internal data class SurveyBounds(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+    val width: Float get() = right - left
+    val height: Float get() = bottom - top
     val isValid: Boolean get() = left >= 0 && top >= 0 && right <= 1 && bottom <= 1 &&
-        right - left >= .14f && bottom - top >= .14f
-    fun at(u: Float, v: Float) = Offset(left + (right - left) * u, top + (bottom - top) * v)
+        width >= MIN_SPAN && height >= MIN_SPAN
+    fun at(u: Float, v: Float) = Offset(left + width * u, top + height * v)
+
+    fun resized(newWidth: Float, newHeight: Float): SurveyBounds {
+        val w = newWidth.coerceIn(MIN_SPAN, 1f)
+        val h = newHeight.coerceIn(MIN_SPAN, 1f)
+        val cx = (left + right) / 2f
+        val cy = (top + bottom) / 2f
+        val nextLeft = (cx - w / 2f).coerceIn(0f, 1f - w)
+        val nextTop = (cy - h / 2f).coerceIn(0f, 1f - h)
+        return SurveyBounds(nextLeft, nextTop, nextLeft + w, nextTop + h)
+    }
+
+    fun moved(dx: Float, dy: Float): SurveyBounds {
+        val w = width.coerceIn(MIN_SPAN, 1f)
+        val h = height.coerceIn(MIN_SPAN, 1f)
+        val nextLeft = (left + dx).coerceIn(0f, 1f - w)
+        val nextTop = (top + dy).coerceIn(0f, 1f - h)
+        return SurveyBounds(nextLeft, nextTop, nextLeft + w, nextTop + h)
+    }
+
+    fun dragCorner(cornerIndex: Int, to: Offset): SurveyBounds {
+        val x = to.x.coerceIn(0f, 1f)
+        val y = to.y.coerceIn(0f, 1f)
+        return when (cornerIndex) {
+            0 -> SurveyBounds(minOf(x, right - MIN_SPAN), minOf(y, bottom - MIN_SPAN), right, bottom)
+            1 -> SurveyBounds(left, minOf(y, bottom - MIN_SPAN), maxOf(x, left + MIN_SPAN), bottom)
+            2 -> SurveyBounds(left, top, maxOf(x, left + MIN_SPAN), maxOf(y, top + MIN_SPAN))
+            3 -> SurveyBounds(minOf(x, right - MIN_SPAN), top, right, maxOf(y, top + MIN_SPAN))
+            else -> this
+        }
+    }
 
     fun encode(): String = listOf(left, top, right, bottom).joinToString(",")
 
     companion object {
+        const val MIN_SPAN = 0.14f
         val Default = SurveyBounds(.18f, .22f, .83f, .77f)
 
         fun decode(raw: String?): SurveyBounds {
@@ -106,12 +144,17 @@ internal data class SurveyBounds(val left: Float, val top: Float, val right: Flo
 
 internal data class TerrainZone(val index: Int, val face: List<Offset>, val anchor: Offset)
 
-internal class SurveyLayout(bounds: SurveyBounds, project: (Offset) -> Offset) {
-    val zones = List(9) { index ->
-        val u = (index % 3) / 3f
-        val v = (index / 3) / 3f
-        val right = (index % 3 + 1) / 3f
-        val bottom = (index / 3 + 1) / 3f
+internal class SurveyLayout(bounds: SurveyBounds, rows: Int = 3, cols: Int = rows, project: (Offset) -> Offset) {
+    val rows: Int = rows.coerceIn(2, 6)
+    val cols: Int = cols.coerceIn(2, 6)
+    val zoneCount: Int = this.rows * this.cols
+    val zones = List(zoneCount) { index ->
+        val col = index % this.cols
+        val row = index / this.cols
+        val u = col / this.cols.toFloat()
+        val v = row / this.rows.toFloat()
+        val right = (col + 1) / this.cols.toFloat()
+        val bottom = (row + 1) / this.rows.toFloat()
         TerrainZone(
             index,
             listOf(bounds.at(u, v), bounds.at(right, v), bounds.at(right, bottom), bounds.at(u, bottom))
@@ -120,18 +163,22 @@ internal class SurveyLayout(bounds: SurveyBounds, project: (Offset) -> Offset) {
         )
     }
 
-    val outline = listOf(
-        .035f to 0f, .96f to .035f, 1f to .18f, .975f to .91f,
-        .84f to 1f, .65f to .89f, .54f to .93f, .40f to .79f,
-        .24f to .90f, 0f to .84f, 0f to .14f
-    ).map { (u, v) -> project(bounds.at(u, v)) }
-
-    val dividers = (1..2).flatMap { index ->
-        val at = index / 3f
+    val outline = (if (this.rows == 3 && this.cols == 3) {
         listOf(
-            project(bounds.at(at, 0f)) to project(bounds.at(at, 1f)),
-            project(bounds.at(0f, at)) to project(bounds.at(1f, at))
+            .035f to 0f, .96f to .035f, 1f to .18f, .975f to .91f,
+            .84f to 1f, .65f to .89f, .54f to .93f, .40f to .79f,
+            .24f to .90f, 0f to .84f, 0f to .14f
         )
+    } else {
+        listOf(0f to 0f, 1f to 0f, 1f to 1f, 0f to 1f)
+    }).map { (u, v) -> project(bounds.at(u, v)) }
+
+    val dividers = (1 until this.cols).map { col ->
+        val at = col / this.cols.toFloat()
+        project(bounds.at(at, 0f)) to project(bounds.at(at, 1f))
+    } + (1 until this.rows).map { row ->
+        val at = row / this.rows.toFloat()
+        project(bounds.at(0f, at)) to project(bounds.at(1f, at))
     }
 
     fun hit(position: Offset): Int? {
@@ -146,7 +193,9 @@ internal class TerrainGeometry(
     pitch: Float,
     zoom: Float,
     bounds: SurveyBounds = SurveyBounds.Default,
-    photoAspect: Float = 1.55f
+    photoAspect: Float = 1.55f,
+    gridRows: Int = 3,
+    gridCols: Int = gridRows
 ) {
     private val center = Offset(canvas.width * .50f, canvas.height * .49f)
     private val width = 2.80f
@@ -158,7 +207,7 @@ internal class TerrainGeometry(
     private val ps = sin(pitch)
 
     val photo = quad(0f, 0f, 1f, 1f)
-    val survey = SurveyLayout(bounds, ::project)
+    val survey = SurveyLayout(bounds, gridRows, gridCols, ::project)
 
     private fun project(uv: Offset): Offset {
         val x = (uv.x - .5f) * width
@@ -185,7 +234,10 @@ private fun pointInPolygon(point: Offset, vertices: List<Offset>): Boolean {
     return inside
 }
 
-internal fun terrainZoneName(index: Int): String = "${'A' + index / 3}${index % 3 + 1}"
+internal fun terrainZoneName(index: Int, cols: Int = 3): String {
+    val c = cols.coerceIn(2, 6)
+    return "${'A' + index / c}${index % c + 1}"
+}
 
 private fun path(vertices: List<Offset>): Path = Path().apply {
     moveTo(vertices.first().x, vertices.first().y)
@@ -233,18 +285,24 @@ private fun DrawScope.drawSurvey(layout: SurveyLayout, values: List<Double?>, se
         }
     }
 
+    val maxDim = maxOf(layout.rows, layout.cols)
     val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 11.sp.toPx()
+        textSize = when {
+            maxDim >= 6 -> 7.5.sp.toPx()
+            maxDim == 5 -> 8.5.sp.toPx()
+            maxDim == 4 -> 9.5.sp.toPx()
+            else -> 11.sp.toPx()
+        }
         typeface = Typeface.DEFAULT_BOLD
         textAlign = Paint.Align.CENTER
     }
     val metrics = label.fontMetrics
-    val padding = 5.dp.toPx()
-    val height = metrics.descent - metrics.ascent + 4.dp.toPx()
+    val padding = if (maxDim >= 5) 3.dp.toPx() else 5.dp.toPx()
+    val height = metrics.descent - metrics.ascent + if (maxDim >= 5) 2.5.dp.toPx() else 4.dp.toPx()
     drawIntoCanvas { canvas ->
         for (zone in layout.zones) {
             val selected = zone.index == selectedZone
-            val name = terrainZoneName(zone.index)
+            val name = terrainZoneName(zone.index, layout.cols)
             val x = zone.anchor.x
             val y = zone.anchor.y
             val halfWidth = label.measureText(name) / 2 + padding
@@ -311,7 +369,10 @@ internal fun FieldTerrainView(
     onToggle: () -> Unit,
     onBounds: () -> Unit,
     layerTitle: String,
-    expanded: Boolean = false
+    expanded: Boolean = false,
+    gridRows: Int = 3,
+    gridCols: Int = gridRows,
+    onGridSizeChange: ((Int, Int) -> Unit)? = null
 ) {
     val colors = FarmColors
     val shape = RoundedCornerShape(19.dp)
@@ -319,12 +380,16 @@ internal fun FieldTerrainView(
     val bitmap = photo.bitmap
     val image = remember(bitmap) { bitmap.asImageBitmap() }
     val visibleValues = if (overlay) values else emptyList()
+    val safeRows = gridRows.coerceIn(2, 6)
+    val safeCols = gridCols.coerceIn(2, 6)
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var zonesOpen by remember { mutableStateOf(false) }
-    val geometry = remember(canvasSize, camera.yaw, camera.pitch, camera.zoom, bounds, bitmap) {
+    val geometry = remember(canvasSize, camera.yaw, camera.pitch, camera.zoom, bounds, bitmap, safeRows, safeCols) {
         if (canvasSize == IntSize.Zero) null else TerrainGeometry(
             canvasSize, camera.yaw, camera.pitch, camera.zoom, bounds,
-            bitmap.width.toFloat() / bitmap.height
+            bitmap.width.toFloat() / bitmap.height,
+            safeRows,
+            safeCols
         )
     }
     Column(modifier.clip(shape).background(colors.surface).border(1.dp, colors.border, shape)) {
@@ -408,14 +473,31 @@ internal fun FieldTerrainView(
                 Text(if (expanded) "Xoay · Nghiêng · Thu phóng" else "Ảnh trên cao · Góc nhìn 3D",
                     fontSize = 9.sp, color = colors.muted, maxLines = 1)
             }
-            if (expanded) {
-                IconButton(onClick = onBounds) { Icon(Icons.Outlined.CropFree, "Căn vùng khảo sát", tint = colors.accent) }
-            } else {
+            IconButton(onClick = onBounds) { Icon(Icons.Outlined.CropFree, "Căn vùng & thêm ô", tint = colors.accent) }
+            if (!expanded) {
                 Box {
                     IconButton(onClick = { zonesOpen = true }) { Icon(Icons.Outlined.GridView, "Chọn khu khảo sát", tint = colors.accent) }
                     DropdownMenu(expanded = zonesOpen, onDismissRequest = { zonesOpen = false }) {
-                        repeat(9) { i ->
-                            DropdownMenuItem(text = { Text("Khu ${terrainZoneName(i)}") }, onClick = { onZone(i); zonesOpen = false })
+                        if (onGridSizeChange != null) {
+                            listOf(3, 4, 5).forEach { preset ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            "Lưới: ${preset}×${preset} (${preset * preset} khu)${if (safeRows == preset && safeCols == preset) " ✓" else ""}",
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    },
+                                    onClick = { onGridSizeChange(preset, preset); zonesOpen = false }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Tùy chỉnh ô & vùng (${safeRows}×${safeCols})…", color = colors.accent, fontWeight = FontWeight.SemiBold) },
+                                onClick = { zonesOpen = false; onBounds() }
+                            )
+                            HorizontalDivider()
+                        }
+                        repeat(safeRows * safeCols) { i ->
+                            DropdownMenuItem(text = { Text("Khu ${terrainZoneName(i, safeCols)}") }, onClick = { onZone(i); zonesOpen = false })
                         }
                     }
                 }
@@ -435,47 +517,152 @@ internal fun FieldTerrainView(
 internal fun SurveyBoundsDialog(
     photo: AerialPhoto,
     initial: SurveyBounds,
+    initialRows: Int = 3,
+    initialCols: Int = 3,
     onDismiss: () -> Unit,
-    onSave: (SurveyBounds) -> Unit
+    onSave: (SurveyBounds, Int, Int) -> Unit
 ) {
     val colors = FarmColors
     var bounds by remember { mutableStateOf(initial) }
-    var corner by remember { mutableStateOf<Offset?>(null) }
+    var rows by remember { mutableIntStateOf(initialRows.coerceIn(2, 6)) }
+    var cols by remember { mutableIntStateOf(initialCols.coerceIn(2, 6)) }
+    val latestBounds by rememberUpdatedState(bounds)
     val image = remember(photo.bitmap) { photo.bitmap.asImageBitmap() }
+
+    @Composable
+    fun GridStepper(label: String, value: Int, onChange: (Int) -> Unit, modifier: Modifier) {
+        Row(
+            modifier.clip(RoundedCornerShape(10.dp)).background(colors.soft).padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(label, fontSize = 11.sp, color = colors.muted)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { onChange((value - 1).coerceIn(2, 6)) }, enabled = value > 2, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Outlined.Remove, "Giảm $label", Modifier.size(16.dp), tint = if (value > 2) colors.accent else colors.muted)
+                }
+                Text("$value", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = colors.text)
+                IconButton(onClick = { onChange((value + 1).coerceIn(2, 6)) }, enabled = value < 6, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Outlined.Add, "Tăng $label", Modifier.size(16.dp), tint = if (value < 6) colors.accent else colors.muted)
+                }
+            }
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Căn vùng khảo sát") },
+        title = { Text("Căn vùng & chia ô khảo sát") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (corner == null) "Chạm góc đầu để căn cả 9 khu trên ảnh." else "Chạm góc đối diện để xem ranh giới các khu.", fontSize = 12.sp)
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "Kéo 4 chấm góc để chỉnh kích thước, kéo bên trong để di chuyển khung hoặc dùng thanh trượt bên dưới.",
+                    fontSize = 11.sp,
+                    color = colors.muted
+                )
                 Box(
                     Modifier.fillMaxWidth().aspectRatio((image.width.toFloat() / image.height).coerceIn(.75f, 2.1f))
                         .clip(RoundedCornerShape(12.dp))
                 ) {
                     Image(image, "Ảnh dùng để căn vùng khảo sát", Modifier.matchParentSize(), contentScale = ContentScale.FillBounds)
-                    Canvas(Modifier.matchParentSize().pointerInput(corner) {
-                        detectTapGestures { offset ->
-                            val point = Offset((offset.x / size.width).coerceIn(0f, 1f), (offset.y / size.height).coerceIn(0f, 1f))
-                            val first = corner
-                            if (first == null) corner = point
-                            else {
-                                val next = SurveyBounds.between(first, point)
-                                if (next.isValid) {
-                                    bounds = next
-                                    corner = null
-                                } else corner = point
+                    Canvas(Modifier.matchParentSize().pointerInput(Unit) {
+                        var activeCorner = -1
+                        var draggingMove = false
+                        val grabRadius = 28.dp.toPx()
+                        detectDragGestures(
+                            onDragStart = { start ->
+                                val b = latestBounds
+                                val corners = listOf(
+                                    Offset(b.left * size.width, b.top * size.height),
+                                    Offset(b.right * size.width, b.top * size.height),
+                                    Offset(b.right * size.width, b.bottom * size.height),
+                                    Offset(b.left * size.width, b.bottom * size.height)
+                                )
+                                val nearest = corners.mapIndexed { idx, pt ->
+                                    idx to hypot(start.x - pt.x, start.y - pt.y)
+                                }.minByOrNull { it.second }
+                                if (nearest != null && nearest.second <= grabRadius) {
+                                    activeCorner = nearest.first
+                                    draggingMove = false
+                                } else if (
+                                    start.x in (b.left * size.width)..(b.right * size.width) &&
+                                    start.y in (b.top * size.height)..(b.bottom * size.height)
+                                ) {
+                                    activeCorner = -1
+                                    draggingMove = true
+                                } else {
+                                    activeCorner = -1
+                                    draggingMove = false
+                                }
+                            },
+                            onDragEnd = { activeCorner = -1; draggingMove = false },
+                            onDragCancel = { activeCorner = -1; draggingMove = false },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                val b = latestBounds
+                                if (activeCorner in 0..3) {
+                                    val pos = Offset(
+                                        (change.position.x / size.width).coerceIn(0f, 1f),
+                                        (change.position.y / size.height).coerceIn(0f, 1f)
+                                    )
+                                    bounds = b.dragCorner(activeCorner, pos)
+                                } else if (draggingMove) {
+                                    bounds = b.moved(dragAmount.x / size.width, dragAmount.y / size.height)
+                                }
                             }
-                        }
+                        )
                     }) {
-                        val layout = SurveyLayout(bounds) { Offset(it.x * size.width, it.y * size.height) }
+                        val layout = SurveyLayout(bounds, rows, cols) { Offset(it.x * size.width, it.y * size.height) }
                         drawSurvey(layout, emptyList())
-                        corner?.let { drawCircle(colors.accent, 5.dp.toPx(), Offset(it.x * size.width, it.y * size.height)) }
+                        val rectLeft = bounds.left * size.width
+                        val rectTop = bounds.top * size.height
+                        val rectW = bounds.width * size.width
+                        val rectH = bounds.height * size.height
+                        drawRect(
+                            color = Color(0x99F4FFA4),
+                            topLeft = Offset(rectLeft, rectTop),
+                            size = androidx.compose.ui.geometry.Size(rectW, rectH),
+                            style = Stroke(width = 1.2.dp.toPx())
+                        )
+                        val corners = listOf(
+                            Offset(rectLeft, rectTop),
+                            Offset(rectLeft + rectW, rectTop),
+                            Offset(rectLeft + rectW, rectTop + rectH),
+                            Offset(rectLeft, rectTop + rectH)
+                        )
+                        corners.forEach { corner ->
+                            drawCircle(Color(0xE0182B20), 9.dp.toPx(), corner)
+                            drawCircle(Color(0xFFF4FFA4), 6.dp.toPx(), corner)
+                        }
                     }
                 }
-                TextButton(onClick = { bounds = SurveyBounds.Default; corner = null }) { Text("Về vùng mặc định") }
+                Text("Số ô khảo sát: ${rows}×${cols} (${rows * cols} ô)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GridStepper("Hàng", rows, { rows = it }, Modifier.weight(1f))
+                    GridStepper("Cột", cols, { cols = it }, Modifier.weight(1f))
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Chiều rộng khung: ${(bounds.width * 100).roundToInt()}%", fontSize = 11.sp, color = colors.muted)
+                    Slider(
+                        value = bounds.width,
+                        onValueChange = { bounds = bounds.resized(it, bounds.height) },
+                        valueRange = SurveyBounds.MIN_SPAN..1f
+                    )
+                    Text("Chiều cao khung: ${(bounds.height * 100).roundToInt()}%", fontSize = 11.sp, color = colors.muted)
+                    Slider(
+                        value = bounds.height,
+                        onValueChange = { bounds = bounds.resized(bounds.width, it) },
+                        valueRange = SurveyBounds.MIN_SPAN..1f
+                    )
+                }
+                TextButton(onClick = { bounds = SurveyBounds.Default; rows = 3; cols = 3 }) {
+                    Text("Về mặc định (3×3)")
+                }
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(bounds) }, enabled = corner == null) { Text("Lưu vùng") } },
+        confirmButton = { TextButton(onClick = { onSave(bounds, rows, cols) }) { Text("Lưu vùng") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Hủy") } }
     )
 }

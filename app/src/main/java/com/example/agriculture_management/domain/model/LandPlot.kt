@@ -12,3 +12,9 @@ data class LandPlot(
     val createdAt: Long,
     val updatedAt: Long
 )
+
+data class SplitPlotPart(
+    val name: String,
+    val areaM2: Long,
+    val note: String = ""
+)

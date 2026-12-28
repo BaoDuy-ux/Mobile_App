@@ -109,7 +109,7 @@ fun ScreenGallery(screen: Screen, state: FarmState) {
                         editPhoto = {},
                         startPlanting = {},
                         openLogs = {},
-                        saveSurvey = { _, _, _, _ -> Outcome.Ok(Unit) },
+                        saveSurvey = { _, _, _, _, _, _, _ -> Outcome.Ok(Unit) },
                         deleteSurvey = {},
                         water = { _, _, _ -> },
                         addTask = { _, _, _ -> },

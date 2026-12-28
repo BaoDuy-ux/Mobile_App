@@ -23,9 +23,10 @@ class PlantingRepository(private val database: FarmDatabase, private val clock: 
         database.withTransaction {
             requireNotNull(database.farmDao().findById(farmId)) { "Không tìm thấy nông trại." }
             val now = clock.nowEpochMs()
-            database.cropDao().insertDefaults(listOf("Rau cải", "Rau muống", "Cà chua", "Ớt", "Khác").mapIndexed { index, name ->
+            database.cropDao().insertDefaults(listOf("Rau cải", "Rau muống", "Cà chua", "Ớt").mapIndexed { index, name ->
                 CropEntity("$farmId-crop-$index", farmId, name, createdAt = now, updatedAt = now)
             })
+            database.cropDao().deleteUnusedLegacyDefaultCrop(farmId, "$farmId-crop-4")
         }
     }
 

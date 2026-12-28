@@ -197,6 +197,9 @@ class FarmBackupManager(
                     put("estimatedKg", survey.estimatedKg)
                     put("observedAt", survey.observedAt)
                     put("moistureZones", survey.moistureZones)
+                    put("cropId", survey.cropId)
+                    put("gridRows", survey.normalizedRows())
+                    put("gridCols", survey.normalizedCols())
                 })
             }
         })
@@ -353,7 +356,11 @@ class FarmBackupManager(
         scoped.saveStockMovements(data.stockMovements)
         scoped.saveExpenses(data.expenses.map { it.copy(farmId = target) })
         scoped.saveReminders(data.reminders.map { it.copy(farmId = target) })
-        scoped.saveFieldSurveys(data.fieldSurveys)
+        scoped.saveFieldSurveys(
+            data.fieldSurveys.map { survey ->
+                survey.copy(cropId = survey.cropId?.let { cid -> cropIds[cid] ?: cid })
+            }
+        )
     }
 
     private data class ParsedBackup(
@@ -541,7 +548,18 @@ class FarmBackupManager(
                     note = o.optString("note"),
                     estimatedKg = if (o.isNull("estimatedKg")) null else o.getLong("estimatedKg"),
                     observedAt = o.getLong("observedAt"),
-                    moistureZones = if (o.isNull("moistureZones")) null else o.getString("moistureZones")
+                    moistureZones = if (o.isNull("moistureZones")) null else o.getString("moistureZones"),
+                    cropId = o.optString("cropId").takeIf { it.isNotEmpty() && !o.isNull("cropId") },
+                    gridRows = when {
+                        o.has("gridRows") && !o.isNull("gridRows") -> o.optInt("gridRows", 3).coerceIn(2, 6)
+                        o.has("gridSize") && !o.isNull("gridSize") -> o.optInt("gridSize", 3).coerceIn(2, 6)
+                        else -> 3
+                    },
+                    gridCols = when {
+                        o.has("gridCols") && !o.isNull("gridCols") -> o.optInt("gridCols", 3).coerceIn(2, 6)
+                        o.has("gridSize") && !o.isNull("gridSize") -> o.optInt("gridSize", 3).coerceIn(2, 6)
+                        else -> 3
+                    }
                 )
             },
             reminders = parseArray("reminders") { o ->
@@ -561,7 +579,7 @@ class FarmBackupManager(
     }
 
     companion object {
-        const val SUPPORTED_SCHEMA_VERSION = 8
+        const val SUPPORTED_SCHEMA_VERSION = 10
         const val CHECKSUM_ALGORITHM = "SHA-256"
 
         val TABLE_KEYS = listOf(
