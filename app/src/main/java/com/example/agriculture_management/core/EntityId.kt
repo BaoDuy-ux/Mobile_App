@@ -11,6 +11,6 @@ value class EntityId(val value: String) {
 
     companion object {
         fun new(prefix: String = "id"): EntityId =
-            EntityId("${prefix}_${System.nanoTime()}")
+            EntityId("${prefix}_${System.nanoTime()}_${java.util.UUID.randomUUID().toString().replace("-", "").take(6)}")
     }
 }

@@ -438,15 +438,20 @@ fun RecordScreen(
     crops: List<CropOption> = emptyList(),
     operationsViewModel: FarmOperationsViewModel? = null,
     lands: List<Land> = state.lands,
+    onCreatePlanting: (() -> Unit)? = null,
     saved: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val opsState = operationsViewModel?.uiState?.collectAsState()?.value
     val activePlantings = plantings.filter { it.status == "ACTIVE" }
+    val harvestablePlantings = plantings.filter { it.status == "ACTIVE" || it.status == "PLANNED" }
     val activePlotIds = activePlantings.map { it.plotId }.toSet()
+    val harvestablePlotIds = harvestablePlantings.map { it.plotId }.toSet()
     val availableLands = lands.ifEmpty { state.lands }.sortedWith(
-        compareByDescending<Land> { it.id in activePlotIds }.thenByDescending { it.area }
+        compareByDescending<Land> { it.id in activePlotIds }
+            .thenByDescending { it.id in harvestablePlotIds }
+            .thenByDescending { it.area }
     )
     val availableCrops = remember(crops, opsState?.inventory) {
         if (crops.isNotEmpty()) crops
@@ -456,6 +461,7 @@ fun RecordScreen(
 
     var activeKind by rememberSaveable(kind) { mutableIntStateOf(kind.coerceIn(0, 3)) }
     var selectedPlotId by rememberSaveable { mutableStateOf(availableLands.firstOrNull()?.id.orEmpty()) }
+    var selectedPlantingId by rememberSaveable { mutableStateOf("") }
     val land = availableLands.firstOrNull { it.id == selectedPlotId }?.name.orEmpty()
     var crop by rememberSaveable { mutableStateOf(availableCrops.firstOrNull()?.name ?: "") }
     var title by rememberSaveable { mutableStateOf("") }
@@ -542,12 +548,31 @@ fun RecordScreen(
     )
 
     val recordContext = LocalContext.current
-    val harvestCrops = if (activeKind == 0 && operationsViewModel != null) {
-        val cropIds = activePlantings.filter { it.plotId == selectedPlotId }.map { it.cropId }.toSet()
-        availableCrops.filter { it.id in cropIds }
-    } else availableCrops
-    LaunchedEffect(activeKind, selectedPlotId, harvestCrops) {
-        if (harvestCrops.none { it.name == crop }) crop = harvestCrops.firstOrNull()?.name.orEmpty()
+    val plotHarvestPlantings = remember(harvestablePlantings, selectedPlotId) {
+        harvestablePlantings.filter { it.plotId == selectedPlotId }
+            .sortedWith(compareByDescending<PlantingSummary> { it.status == "ACTIVE" }.thenBy { it.expectedHarvestOn })
+    }
+    LaunchedEffect(activeKind, selectedPlotId, harvestablePlantings, availableLands.map { it.id }) {
+        if (activeKind == 0 && operationsViewModel != null && plotHarvestPlantings.isEmpty()) {
+            val firstWithPlanting = availableLands.firstOrNull { it.id in harvestablePlotIds }
+            if (firstWithPlanting != null && firstWithPlanting.id != selectedPlotId) {
+                selectedPlotId = firstWithPlanting.id
+            }
+        }
+    }
+    LaunchedEffect(plotHarvestPlantings) {
+        if (plotHarvestPlantings.none { it.id == selectedPlantingId }) {
+            selectedPlantingId = plotHarvestPlantings.firstOrNull()?.id.orEmpty()
+        }
+    }
+    val selectedHarvestPlanting = plotHarvestPlantings.firstOrNull { it.id == selectedPlantingId }
+        ?: plotHarvestPlantings.firstOrNull()
+    fun plantingChoiceLabel(p: PlantingSummary): String = buildString {
+        append(p.cropName)
+        append(" (")
+        append(plantingArea(p.areaM2x100))
+        append(" m²)")
+        if (p.status == "PLANNED") append(" · Dự kiến")
     }
 
     ReferencePage {
@@ -594,13 +619,36 @@ fun RecordScreen(
                 "Thửa đất", land.ifBlank { "Chọn thửa đất" }, Icons.Outlined.LocationOn,
                 choices = availableLands.map { it.id to it.name }, onChoice = { selectedPlotId = it; error = "" }
             )
-            if (activeKind < 2) ReferenceFormRow(
-                "Loại cây trồng", crop.ifBlank { "Chọn loại cây" }, Icons.Outlined.Eco,
-                choices = harvestCrops.map { it.name to it.name }, onChoice = { crop = it; error = "" }
-            )
+            if (activeKind == 0 && operationsViewModel != null) {
+                ReferenceFormRow(
+                    "Vụ / Loại cây",
+                    selectedHarvestPlanting?.let(::plantingChoiceLabel) ?: "Chưa có vụ trồng",
+                    Icons.Outlined.Eco,
+                    choices = plotHarvestPlantings.map { it.id to plantingChoiceLabel(it) },
+                    onChoice = {
+                        selectedPlantingId = it
+                        plotHarvestPlantings.firstOrNull { p -> p.id == it }?.let { chosen -> crop = chosen.cropName }
+                        error = ""
+                    }
+                )
+            } else if (activeKind < 2) {
+                ReferenceFormRow(
+                    "Loại cây trồng", crop.ifBlank { "Chọn loại cây" }, Icons.Outlined.Eco,
+                    choices = availableCrops.map { it.name to it.name }, onChoice = { crop = it; error = "" }
+                )
+            }
         }
-        if (activeKind == 0 && operationsViewModel != null && harvestCrops.isEmpty()) {
-            Text("Chọn thửa đất có vụ đang trồng để ghi thu hoạch.", color = ReferenceMuted, fontSize = 11.sp)
+        if (activeKind == 0 && operationsViewModel != null && plotHarvestPlantings.isEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Thửa \"$land\" chưa có vụ trồng để thu hoạch.", color = ReferenceMuted, fontSize = 11.sp)
+                if (onCreatePlanting != null) {
+                    TextButton(onClick = onCreatePlanting, contentPadding = PaddingValues(0.dp)) {
+                        Text("Tạo vụ trồng ngay", fontSize = 12.sp, color = ReferenceGreen)
+                    }
+                }
+            }
+        } else if (activeKind == 0 && operationsViewModel != null && selectedHarvestPlanting?.status == "PLANNED") {
+            Text("Vụ đang ở trạng thái Dự kiến — sẽ tự động chuyển sang Đang trồng khi lưu thu hoạch.", color = ReferenceGreen, fontSize = 11.sp)
         }
         Text(
             when (activeKind) {
@@ -617,8 +665,31 @@ fun RecordScreen(
             if (activeKind == 3) ReferenceFormRow("Công việc", careCategory, Icons.Outlined.Description,
                 choices = careCategoryOptions.map { it to it }, onChoice = { careCategory = it; if (title.isBlank()) title = it })
             if (activeKind >= 2) ReferenceEntry("Nội dung", title, { title = it; error = "" }, Icons.Outlined.Edit)
-            if (activeKind == 0) ReferenceEntry("Hạn dùng (dd/MM/yyyy, tùy chọn)", expiry,
-                { expiry = it; error = "" }, Icons.Outlined.Edit)
+            if (activeKind == 0) {
+                ReferenceFormRow(
+                    "Hạn dùng (tùy chọn)",
+                    expiry.ifBlank { "Không đặt hạn dùng" },
+                    Icons.Outlined.Event,
+                    click = {
+                        val initial = runCatching {
+                            LocalDate.parse(expiry, DateTimeFormatter.ofPattern("d/M/uuuu"))
+                        }.getOrElse {
+                            runCatching { LocalDate.parse(date, viDateFormatter) }.getOrDefault(LocalDate.now()).plusDays(7)
+                        }
+                        android.app.DatePickerDialog(recordContext, { _, y, m, d ->
+                            expiry = LocalDate.of(y, m + 1, d).format(viDateFormatter)
+                            error = ""
+                        }, initial.year, initial.monthValue - 1, initial.dayOfMonth).show()
+                    }
+                )
+                if (expiry.isNotBlank()) {
+                    TextButton(
+                        onClick = { expiry = ""; error = "" },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        modifier = Modifier.align(Alignment.End)
+                    ) { Text("Xóa hạn dùng", fontSize = 11.sp, color = ReferenceMuted) }
+                }
+            }
             if (activeKind < 3) ReferenceEntry(
                 if (activeKind == 2) "Số tiền (VNĐ)" else "Sản lượng (kg)", amount,
                 { amount = it.filter(Char::isDigit); error = "" },
@@ -695,21 +766,31 @@ fun RecordScreen(
                 val quantity = amount.trim().toIntOrNull() ?: 0
                 val saleAmountLong = saleTotalVnd.trim().toLongOrNull() ?: 0L
                 val parsedLocalDate = runCatching { LocalDate.parse(date, viDateFormatter) }.getOrNull()
-                val expiryDay = runCatching {
-                    LocalDate.parse(expiry.trim(), java.time.format.DateTimeFormatter.ofPattern("dd/MM/uuuu")
-                        .withResolverStyle(java.time.format.ResolverStyle.STRICT))
-                }.getOrNull()
+                val expiryDay = expiry.trim().takeIf { it.isNotEmpty() }?.let { raw ->
+                    runCatching {
+                        LocalDate.parse(raw, java.time.format.DateTimeFormatter.ofPattern("dd/MM/uuuu")
+                            .withResolverStyle(java.time.format.ResolverStyle.STRICT))
+                    }.getOrNull() ?: runCatching {
+                        LocalDate.parse(raw, java.time.format.DateTimeFormatter.ofPattern("d/M/uuuu")
+                            .withResolverStyle(java.time.format.ResolverStyle.STRICT))
+                    }.getOrNull()
+                }
                 val occurredAtMillis = parsedLocalDate?.let { d ->
                     val time = if (d == LocalDate.now()) LocalTime.now() else LocalTime.of(9, 0)
                     d.atTime(time).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
                 }
+                val effectiveHarvestCrop = if (activeKind == 0 && operationsViewModel != null) {
+                    selectedHarvestPlanting?.cropName.orEmpty()
+                } else crop
 
                 when {
                     activeKind == 0 && expiry.isNotBlank() && (expiryDay == null ||
                         (parsedLocalDate != null && expiryDay < parsedLocalDate)) ->
                         error = "Hạn dùng cần đúng dd/MM/yyyy và không trước ngày thu hoạch."
                     activeKind != 1 && land.isBlank() -> error = "Vui lòng thêm và chọn thửa đất."
-                    activeKind < 2 && crop.isBlank() -> error = "Vui lòng chọn loại nông sản."
+                    activeKind < 2 && effectiveHarvestCrop.isBlank() ->
+                        error = if (activeKind == 0 && operationsViewModel != null) "Thửa \"$land\" chưa có vụ trồng để thu hoạch."
+                        else "Vui lòng chọn loại nông sản."
                     activeKind < 3 && quantity <= 0 -> error = "Nhập giá trị nguyên lớn hơn 0."
                     activeKind == 1 && quantity > selectedCropStockKg -> error = "Kho chỉ còn $selectedCropStockKg kg $crop."
                     activeKind == 1 && operationsViewModel != null && saleAmountLong <= 0L ->
@@ -720,21 +801,19 @@ fun RecordScreen(
                     else -> {
                         val finalNote = note.trim().ifBlank { "$land • $date" }
                         if (operationsViewModel != null) {
-                            val matchedCropId = availableCrops.firstOrNull { it.name == crop }?.id
-                            val matchedPlantingByCrop = activePlantings.firstOrNull {
-                                it.plotId == selectedPlotId && it.cropId == matchedCropId
-                            }
                             val anyPlantingOnPlot = activePlantings.firstOrNull { it.plotId == selectedPlotId }
+                                ?: harvestablePlantings.firstOrNull { it.plotId == selectedPlotId }
 
                             when (activeKind) {
                                 0 -> {
-                                    if (matchedPlantingByCrop == null || matchedCropId == null) {
-                                        error = "Thửa \"$land\" chưa có vụ trồng \"$crop\". Vui lòng thêm vụ trồng trước khi ghi thu hoạch."
+                                    val targetPlanting = selectedHarvestPlanting
+                                    if (targetPlanting == null) {
+                                        error = "Thửa \"$land\" chưa có vụ trồng để thu hoạch. Vui lòng thêm vụ trồng trước."
                                     } else {
                                         operationsViewModel.recordHarvest(
                                             expiresOn = expiryDay?.toString(),
-                                            plantingId = matchedPlantingByCrop.id,
-                                            cropId = matchedCropId,
+                                            plantingId = targetPlanting.id,
+                                            cropId = targetPlanting.cropId,
                                             quantityKg = quantity,
                                             note = finalNote,
                                             harvestedAt = occurredAtMillis,
@@ -1080,18 +1159,41 @@ fun InventoryScreen(
 
     val roomItems = opsState?.inventory ?: emptyList()
     val stockLots = opsState?.stockLots ?: emptyList()
+    val tabs = if (operationsViewModel != null) listOf("Tất cả", "Còn hàng", "Theo lô")
+        else listOf("Tất cả", "Còn hàng")
+    val activeTab = tab.coerceIn(0, tabs.lastIndex)
+    val lowStockThresholdKg = 10
+
+    @Composable
+    fun LowStockBanner(summary: List<Pair<String, Int>>) {
+        if (summary.isEmpty()) return
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = 14.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Coral.copy(alpha = 0.12f))
+                .border(1.dp, Coral.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(Icons.Outlined.WarningAmber, "Cảnh báo sắp hết", tint = Coral, modifier = Modifier.size(20.dp))
+            Text(
+                "Cảnh báo sắp hết (${summary.size}): " +
+                    summary.joinToString(", ") { (name, kg) -> "$name (${number(kg)} kg)" },
+                color = Coral,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
 
     Page("Kho nông sản", back) {
-        if (farmId.isNotEmpty()) WarehouseTools(farmId, stockLots) { tab = 3 }
-        Tabs(
-            if (operationsViewModel != null) listOf("Tất cả", "Còn hàng", "Sắp hết", "Theo lô")
-            else listOf("Tất cả", "Còn hàng", "Sắp hết"),
-            tab
-        ) { tab = it }
+        if (farmId.isNotEmpty()) WarehouseTools(farmId, stockLots) { tab = 2 }
+        Tabs(tabs, activeTab) { tab = it }
         Spacer(Modifier.height(20.dp))
 
         if (operationsViewModel != null) {
-            if (tab == 3) {
+            if (activeTab == 2) {
                 if (stockLots.isEmpty()) {
                     Text("Chưa có lô hàng nào trong kho.", color = Muted, modifier = Modifier.padding(vertical = 25.dp))
                 } else {
@@ -1121,9 +1223,9 @@ fun InventoryScreen(
                     }
                 }
             } else {
-                val rows = roomItems.filter {
-                    tab == 0 || (tab == 1 && it.totalKg > 0) || (tab == 2 && it.totalKg <= 10)
-                }
+                val lowStockItems = roomItems.filter { it.totalKg in 1..lowStockThresholdKg }
+                LowStockBanner(lowStockItems.map { it.cropName to it.totalKg })
+                val rows = roomItems.filter { activeTab == 0 || it.totalKg > 0 }
                 rows.forEach { item ->
                     val lotCount = stockLots.count { it.cropId == item.cropId && it.availableGrams > 0L }
                     Row(
@@ -1148,6 +1250,13 @@ fun InventoryScreen(
                                 fontSize = 12.sp
                             )
                         }
+                        if (item.totalKg == 0) {
+                            Badge("Hết hàng", Muted)
+                            Spacer(Modifier.width(8.dp))
+                        } else if (item.totalKg <= lowStockThresholdKg) {
+                            Badge("Sắp hết", Coral)
+                            Spacer(Modifier.width(8.dp))
+                        }
                         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = Muted)
                     }
                 }
@@ -1168,7 +1277,9 @@ fun InventoryScreen(
                 }
             }
         } else {
-            val rows = state.products.filter { tab == 0 || (tab == 1 && it.quantity > 0) || (tab == 2 && it.quantity <= 10) }
+            val lowStockProducts = state.products.filter { it.quantity in 1..lowStockThresholdKg }
+            LowStockBanner(lowStockProducts.map { it.name to it.quantity })
+            val rows = state.products.filter { activeTab == 0 || it.quantity > 0 }
             rows.forEach { product ->
                 Row(
                     Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(16.dp))
@@ -1184,6 +1295,13 @@ fun InventoryScreen(
                     Column(Modifier.weight(1f)) {
                         Text(product.name, fontWeight = FontWeight.Medium)
                         Text("Còn ${number(product.quantity)} kg", color = Muted, fontSize = 12.sp)
+                    }
+                    if (product.quantity == 0) {
+                        Badge("Hết hàng", Muted)
+                        Spacer(Modifier.width(8.dp))
+                    } else if (product.quantity <= lowStockThresholdKg) {
+                        Badge("Sắp hết", Coral)
+                        Spacer(Modifier.width(8.dp))
                     }
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = Muted)
                 }

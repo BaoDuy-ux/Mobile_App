@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.agriculture_management.data.local.database.FarmDatabase
 import com.example.agriculture_management.data.local.entity.FarmEntity
 import com.example.agriculture_management.domain.model.CreatePlanting
+import com.example.agriculture_management.domain.model.SplitPlotPart
 import com.example.agriculture_management.platform.clock.AppClock
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -122,11 +123,17 @@ class LandPlotAndPlantingRepositoryTest {
     @Test
     fun plantingCreate_enforcesCapacityDatesAndOwnershipRules() = runTest {
         plotRepository.ensureDefaultFarm()
+        database.cropDao().insert(
+            com.example.agriculture_management.data.local.entity.CropEntity(
+                "$farmId-crop-4", farmId, "Khác", createdAt = 0, updatedAt = 0
+            )
+        )
         plantingRepository.ensureDefaultCrops(farmId)
         plantingRepository.ensureDefaultCrops(farmId)
 
         val crops = plantingRepository.observeCrops(farmId).first()
-        assertEquals(5, crops.size)
+        assertEquals(4, crops.size)
+        assertTrue(crops.none { it.name == "Khác" })
         val crop = crops.first()
         val plot = plotRepository.createPlot(farmId, "Thửa rau", 100L, "", "", null).getOrThrow()
 
@@ -183,6 +190,93 @@ class LandPlotAndPlantingRepositoryTest {
             plantingRepository.create(
                 farmId,
                 CreatePlanting(sparePlot.id, crop.id, 1_000L, "2026-10-01", "2026-11-01")
+            ).isFailure
+        )
+    }
+
+    @Test
+    fun splitPlot_splitsEmptyPlotAndEnforcesAreaAndOccupancyRules() = runTest {
+        plotRepository.ensureDefaultFarm()
+        plantingRepository.ensureDefaultCrops(farmId)
+        val crop = plantingRepository.observeCrops(farmId).first().first()
+        val emptyPlot = plotRepository.createPlot(
+            farmId, "Thửa lớn", 1200L, "Đà Lạt", "Ghi chú gốc", "file:///photo.jpg"
+        ).getOrThrow()
+
+        // Validation rejections
+        assertTrue(plotRepository.splitPlot(farmId, emptyPlot.id, listOf(SplitPlotPart("Chỉ 1", 1200L))).isFailure)
+        assertTrue(
+            plotRepository.splitPlot(
+                farmId, emptyPlot.id,
+                List(13) { SplitPlotPart("P$it", 90L) }
+            ).isFailure
+        )
+        assertTrue(
+            plotRepository.splitPlot(
+                farmId, emptyPlot.id,
+                listOf(SplitPlotPart(" ", 600L), SplitPlotPart("Ô B", 600L))
+            ).isFailure
+        )
+        assertTrue(
+            plotRepository.splitPlot(
+                farmId, emptyPlot.id,
+                listOf(SplitPlotPart("Ô A", 0L), SplitPlotPart("Ô B", 1200L))
+            ).isFailure
+        )
+        assertTrue(
+            plotRepository.splitPlot(
+                farmId, emptyPlot.id,
+                listOf(SplitPlotPart("Ô A", 500L), SplitPlotPart("Ô B", 500L))
+            ).isFailure
+        )
+
+        // Valid 4-way split of empty plot
+        val splitResult = plotRepository.splitPlot(
+            farmId, emptyPlot.id,
+            listOf(
+                SplitPlotPart("Ô A", 300L),
+                SplitPlotPart("Ô B", 300L),
+                SplitPlotPart("Ô C", 300L),
+                SplitPlotPart("Ô D", 300L)
+            )
+        ).getOrThrow()
+        assertEquals(4, splitResult.size)
+        assertEquals(emptyPlot.id, splitResult.first().id)
+        assertEquals(1200L, splitResult.sumOf { it.areaM2 })
+        assertTrue(splitResult.all { it.location == "Đà Lạt" && it.photoUri == "file:///photo.jpg" })
+        assertEquals(4, plotRepository.observePlots(farmId).first().count { it.name.startsWith("Ô ") })
+
+        // Occupied plot rule: 400 m2 occupied -> Part 1 must be >= 400 m2
+        val plantedPlot = plotRepository.createPlot(farmId, "Thửa có vụ", 1000L, "", "", null).getOrThrow()
+        plantingRepository.create(
+            farmId, CreatePlanting(plantedPlot.id, crop.id, 40_000L, "2026-10-01", "2026-11-15")
+        ).getOrThrow()
+        assertTrue(
+            plotRepository.splitPlot(
+                farmId, plantedPlot.id,
+                listOf(SplitPlotPart("Phần 1", 399L), SplitPlotPart("Phần 2", 601L))
+            ).isFailure
+        )
+        val okSplit = plotRepository.splitPlot(
+            farmId, plantedPlot.id,
+            listOf(SplitPlotPart("Phần 1", 400L), SplitPlotPart("Phần 2", 600L))
+        ).getOrThrow()
+        assertEquals(2, okSplit.size)
+        assertEquals(400L, okSplit[0].areaM2)
+        assertEquals(600L, okSplit[1].areaM2)
+
+        // Wrong farm & archived plot rejected
+        assertTrue(
+            plotRepository.splitPlot(
+                "other-farm", okSplit[1].id,
+                listOf(SplitPlotPart("X", 300L), SplitPlotPart("Y", 300L))
+            ).isFailure
+        )
+        plotRepository.archivePlot(okSplit[1].id)
+        assertTrue(
+            plotRepository.splitPlot(
+                farmId, okSplit[1].id,
+                listOf(SplitPlotPart("X", 300L), SplitPlotPart("Y", 300L))
             ).isFailure
         )
     }

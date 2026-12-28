@@ -104,6 +104,11 @@ class LandPlotViewModel(
         onRestored()
     }
 
+    fun splitPlot(sourcePlotId: String, parts: List<SplitPlotPart>, onSplit: (List<LandPlot>) -> Unit = {}) = save {
+        val result = repository.splitPlot(farmId, sourcePlotId, parts).getOrThrow()
+        onSplit(result)
+    }
+
     fun createPlanting(input: CreatePlanting, onSaved: () -> Unit) = save {
         plantings.create(farmId, input).getOrThrow()
         onSaved()

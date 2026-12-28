@@ -313,11 +313,14 @@ fun LandDetailScreen(
     onCompletePlanting: ((String) -> Unit)? = null,
     onCancelPlanting: ((String) -> Unit)? = null,
     onArchivePlot: (() -> Unit)? = null,
-    onActivatePlanting: ((String) -> Unit)? = null
+    onActivatePlanting: ((String) -> Unit)? = null,
+    onSplitPlot: ((List<com.example.agriculture_management.domain.model.SplitPlotPart>) -> Unit)? = null,
+    saving: Boolean = false
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var confirmAction by remember { mutableStateOf<Pair<String, com.example.agriculture_management.domain.model.PlantingSummary>?>(null) }
     var confirmArchive by remember { mutableStateOf(false) }
+    var showSplitDialog by remember { mutableStateOf(false) }
 
     Page(land.name,back,action={IconButton(onClick=edit) { Icon(Icons.Outlined.Edit,"Chỉnh sửa") }}) {
         LandImage(land,Modifier.fillMaxWidth().height(210.dp))
@@ -400,6 +403,19 @@ fun LandDetailScreen(
                     if(land.location.isNotBlank()) { Section("Vị trí");Text(land.location,color=Muted) }
                     Spacer(Modifier.height(18.dp))
                     PrimaryButton("Thêm vụ trồng",onClick=plant)
+                    if (onSplitPlot != null) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { showSplitDialog = true },
+                            enabled = !saving && land.area >= 2,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Outlined.GridView, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Chia nhỏ thửa đất")
+                        }
+                    }
                     TextButton(onClick=edit, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Chỉnh sửa thửa đất") }
                     if (onArchivePlot != null) {
                         TextButton(
@@ -508,6 +524,20 @@ fun LandDetailScreen(
         )
     }
 
+    if (showSplitDialog && onSplitPlot != null) {
+        val occupiedArea = plantings.orEmpty().sumOf { it.areaM2x100 }
+        SplitPlotDialog(
+            land = land,
+            occupiedAreaM2x100 = occupiedArea,
+            saving = saving,
+            onDismiss = { showSplitDialog = false },
+            onConfirm = { parts ->
+                onSplitPlot(parts)
+                showSplitDialog = false
+            }
+        )
+    }
+
     if (confirmArchive) {
         AlertDialog(
             onDismissRequest = { confirmArchive = false },
@@ -604,6 +634,182 @@ fun ChooseField(label: String, options: List<String>, value: String, choose: (St
         DropdownMenu(expanded,{expanded=false}) { options.forEach { item -> DropdownMenuItem(text={Text(item)},onClick={choose(item);expanded=false}) } }
     }
     }
+}
+
+@Composable
+fun SplitPlotDialog(
+    land: Land,
+    occupiedAreaM2x100: Long,
+    saving: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (List<com.example.agriculture_management.domain.model.SplitPlotPart>) -> Unit
+) {
+    val maxParts = minOf(12, land.area.coerceAtLeast(2))
+    val minFirstM2 = ((occupiedAreaM2x100 + 99L) / 100L).toInt().coerceAtMost(land.area)
+
+    fun distributeEvenly(count: Int): List<String> {
+        val total = land.area
+        val minFirst = minFirstM2.coerceAtLeast(1)
+        val remainingMin = count - 1
+        val baseFirst = maxOf(minFirst, total / count).coerceAtMost(total - remainingMin)
+        val rest = total - baseFirst
+        val each = rest / remainingMin
+        val extra = rest % remainingMin
+        return List(count) { i ->
+            when {
+                i == 0 -> baseFirst.toString()
+                i <= extra -> (each + 1).toString()
+                else -> each.toString()
+            }
+        }
+    }
+
+    fun defaultNames(count: Int): List<String> = List(count) { i ->
+        "${land.name} - Ô ${'A' + i}"
+    }
+
+    var partCount by rememberSaveable(land.id) { mutableIntStateOf(2) }
+    var names by remember(land.id) { mutableStateOf(defaultNames(2)) }
+    var areas by remember(land.id) { mutableStateOf(distributeEvenly(2)) }
+    var error by remember(land.id) { mutableStateOf("") }
+
+    fun setCount(next: Int) {
+        val clamped = next.coerceIn(2, maxParts)
+        partCount = clamped
+        names = defaultNames(clamped)
+        areas = distributeEvenly(clamped)
+        error = ""
+    }
+
+    val parsedAreas = areas.map { it.trim().toLongOrNull() ?: 0L }
+    val sumArea = parsedAreas.sum()
+    val areaMismatch = sumArea != land.area.toLong()
+    val firstTooSmall = parsedAreas.firstOrNull()?.let { it < minFirstM2 } == true
+
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text("Chia nhỏ thửa đất") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "Chia \"${land.name}\" (${number(land.area)} m²) thành nhiều thửa đất nhỏ hơn.",
+                    fontSize = 12.sp,
+                    color = Muted
+                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("Số thửa:", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    OutlinedButton(
+                        onClick = { setCount(partCount - 1) },
+                        enabled = !saving && partCount > 2,
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier.size(34.dp)
+                    ) { Text("−") }
+                    Text("$partCount", fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 4.dp))
+                    OutlinedButton(
+                        onClick = { setCount(partCount + 1) },
+                        enabled = !saving && partCount < maxParts,
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier.size(34.dp)
+                    ) { Text("+") }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(
+                        onClick = { areas = distributeEvenly(partCount); error = "" },
+                        enabled = !saving,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                    ) { Text("Chia đều", fontSize = 12.sp) }
+                }
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(2, 3, 4, 5, 6).filter { it <= maxParts }.forEach { preset ->
+                        FilterChip(
+                            selected = partCount == preset,
+                            onClick = { setCount(preset) },
+                            label = { Text("$preset thửa", fontSize = 11.sp) }
+                        )
+                    }
+                }
+                if (occupiedAreaM2x100 > 0L) {
+                    Text(
+                        "Lưu ý: Thửa 1 giữ các vụ đang trồng nên cần tối thiểu $minFirstM2 m².",
+                        fontSize = 11.sp,
+                        color = Forest
+                    )
+                }
+                repeat(partCount) { index ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = names.getOrElse(index) { "" },
+                            onValueChange = { next ->
+                                names = names.toMutableList().apply { set(index, next.take(80)) }
+                                error = ""
+                            },
+                            label = { Text("Tên thửa ${index + 1}", fontSize = 11.sp) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1.4f)
+                        )
+                        OutlinedTextField(
+                            value = areas.getOrElse(index) { "" },
+                            onValueChange = { next ->
+                                areas = areas.toMutableList().apply { set(index, next.filter(Char::isDigit).take(8)) }
+                                error = ""
+                            },
+                            label = { Text("m²", fontSize = 11.sp) },
+                            singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(0.9f)
+                        )
+                    }
+                }
+                Text(
+                    "Tổng diện tích: ${number(sumArea)} / ${number(land.area)} m²",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (areaMismatch || firstTooSmall) Coral else Forest
+                )
+                if (error.isNotBlank()) {
+                    Text(error, fontSize = 12.sp, color = Coral)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !saving,
+                onClick = {
+                    val parts = (0 until partCount).map { i ->
+                        com.example.agriculture_management.domain.model.SplitPlotPart(
+                            name = names.getOrElse(i) { "" }.trim(),
+                            areaM2 = areas.getOrElse(i) { "" }.trim().toLongOrNull() ?: 0L
+                        )
+                    }
+                    when {
+                        parts.any { it.name.isBlank() } -> error = "Vui lòng nhập tên cho tất cả thửa nhỏ."
+                        parts.any { it.areaM2 <= 0L } -> error = "Diện tích mỗi thửa nhỏ phải lớn hơn 0 m²."
+                        parts.sumOf { it.areaM2 } != land.area.toLong() ->
+                            error = "Tổng diện tích phải bằng ${number(land.area)} m²."
+                        parts.first().areaM2 < minFirstM2 ->
+                            error = "Thửa đầu tiên cần tối thiểu $minFirstM2 m² để giữ các vụ đang trồng."
+                        else -> onConfirm(parts)
+                    }
+                }
+            ) { Text(if (saving) "Đang chia..." else "Chia thửa") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !saving) { Text("Hủy") }
+        }
+    )
 }
 
 @Composable

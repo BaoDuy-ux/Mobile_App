@@ -523,6 +523,148 @@ class FarmOperationsRepositoryTest {
         }
     }
 
+    @Test
+    fun recordHarvest_autoActivatesPlannedPlantingAndAllowsConsecutiveHarvestsWithoutLotCollision() = runTest {
+        val plannedId = plantingRepository.create(
+            farmId,
+            CreatePlanting(plotId, cropId, 5_000L, "2026-10-05", "2026-11-20", status = "PLANNED")
+        ).getOrThrow()
+        assertEquals("PLANNED", database.plantingDao().findById(plannedId)?.status)
+
+        val firstHarvest = opsRepository.recordHarvest(farmId, plannedId, cropId, 5, "Thu hoạch vụ dự kiến")
+        assertTrue(firstHarvest.isOk())
+        assertEquals("ACTIVE", database.plantingDao().findById(plannedId)?.status)
+
+        repeat(6) { idx ->
+            val outcome = opsRepository.recordHarvest(farmId, plannedId, cropId, 2, "Lứa $idx")
+            assertTrue(outcome.isOk())
+        }
+        val allLots = database.harvestAndInventoryDao().listAllStockLots()
+        assertEquals(7, allLots.size)
+        assertEquals(7, allLots.map { it.lotCode }.toSet().size)
+        assertEquals(17_000L, database.harvestAndInventoryDao().getCropAvailableGrams(farmId, cropId))
+
+        // Completed planting cannot be harvested
+        plantingRepository.completePlanting(farmId, plannedId).getOrThrow()
+        assertTrue(opsRepository.recordHarvest(farmId, plannedId, cropId, 3).isRejected())
+    }
+
+    @Test
+    fun fieldSurvey_supportsPerCropHealthAndFinerGridsWithBackupV9() = runTest {
+        val surveys = FieldSurveyRepository(database, fakeClock)
+        val rectScores = List(15) { if (it % 2 == 0) 80 else 90 }
+        val grid6Moisture = List(36) { 30.5 }
+
+        // Reject invalid rows/cols, wrong length, or foreign cropId
+        assertTrue(surveys.record(farmId, plotId, List(1) { 80 }, "", null, gridRows = 1, gridCols = 1) is Outcome.Rejected)
+        assertTrue(surveys.record(farmId, plotId, List(49) { 80 }, "", null, gridRows = 7, gridCols = 7) is Outcome.Rejected)
+        assertTrue(surveys.record(farmId, plotId, List(9) { 80 }, "", null, gridRows = 3, gridCols = 5) is Outcome.Rejected)
+        assertTrue(
+            surveys.record(farmId, plotId, rectScores, "", null, cropId = "non-existent-crop", gridRows = 3, gridCols = 5) is Outcome.Rejected
+        )
+
+        assertTrue(
+            surveys.record(
+                farmId, plotId, rectScores, "Khảo sát 3x5 theo cây", 120L,
+                cropId = cropId, gridRows = 3, gridCols = 5
+            ) is Outcome.Ok
+        )
+        assertTrue(
+            surveys.record(
+                farmId, plotId, List(36) { null }, "Độ ẩm 6x6", null,
+                moisture = grid6Moisture, gridRows = 6, gridCols = 6
+            ) is Outcome.Ok
+        )
+
+        val backupJson = opsRepository.exportFullBackupJson()
+        val parsed = JSONObject(backupJson)
+        assertEquals(10, parsed.getInt("schemaVersion"))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val freshDb = Room.inMemoryDatabaseBuilder(context, FarmDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val freshOps = FarmOperationsRepository(freshDb, fakeClock)
+            assertTrue(freshOps.restoreFromBackupJson(backupJson).isOk())
+            val restored = FieldSurveyRepository(freshDb, fakeClock).observe(farmId).first()
+            assertEquals(2, restored.size)
+            val sRect = restored.first { it.normalizedRows() == 3 && it.normalizedCols() == 5 }
+            assertEquals(cropId, sRect.cropId)
+            assertEquals(rectScores, sRect.scores())
+            assertEquals(85, sRect.health())
+            val s6 = restored.first { it.normalizedRows() == 6 && it.normalizedCols() == 6 }
+            assertNull(s6.cropId)
+            assertEquals(36, s6.moisture().size)
+            assertEquals(30.5, s6.moisture().first()!!, 0.001)
+        } finally {
+            freshDb.close()
+        }
+    }
+
+    @Test
+    fun migration9To10_upgradesLegacyGridSizeColumnWithoutDataLoss() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_9_10_test_${System.nanoTime()}.db"
+        val dbFile = context.getDatabasePath(dbName)
+        dbFile.parentFile?.mkdirs()
+        try {
+            // Create a v9 database matching the exact schema with old `gridSize` column
+            val seedDb = Room.databaseBuilder(context, FarmDatabase::class.java, dbName)
+                .allowMainThreadQueries()
+                .build()
+            seedDb.openHelper.writableDatabase.use { sql ->
+                sql.execSQL("INSERT OR REPLACE INTO app_users VALUES ('u1','a@b.com','An','','','ACTIVE',1,1)")
+                sql.execSQL("INSERT OR REPLACE INTO farms VALUES ('f1','u1','Farm','','Asia/Bangkok',1,1)")
+                sql.execSQL("INSERT OR REPLACE INTO plots VALUES ('p1','f1','Plot 1',100,'','',NULL,0,1,1)")
+                sql.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS field_surveys_v9 (
+                      id TEXT NOT NULL PRIMARY KEY,
+                      plotId TEXT NOT NULL,
+                      zones TEXT NOT NULL,
+                      note TEXT NOT NULL,
+                      estimatedKg INTEGER,
+                      observedAt INTEGER NOT NULL,
+                      moistureZones TEXT,
+                      cropId TEXT,
+                      gridSize INTEGER NOT NULL DEFAULT 3,
+                      FOREIGN KEY(plotId) REFERENCES plots(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                sql.execSQL("DROP TABLE field_surveys")
+                sql.execSQL("ALTER TABLE field_surveys_v9 RENAME TO field_surveys")
+                sql.execSQL("CREATE INDEX IF NOT EXISTS index_field_surveys_plotId_observedAt ON field_surveys (plotId, observedAt)")
+                sql.execSQL(
+                    "INSERT INTO field_surveys (id, plotId, zones, note, estimatedKg, observedAt, moistureZones, cropId, gridSize) " +
+                        "VALUES ('s1','p1','80,85,90,75,80,85,90,75,80,85,90,75,80,85,90,75','Old v9',50,1000,NULL,'c1',4)"
+                )
+                sql.version = 9
+            }
+            seedDb.close()
+
+            val migratedDb = Room.databaseBuilder(context, FarmDatabase::class.java, dbName)
+                .addMigrations(FarmDatabase.MIGRATION_9_10)
+                .allowMainThreadQueries()
+                .build()
+            try {
+                val rows = migratedDb.fieldSurveyDao().observe("f1").first()
+                assertEquals(1, rows.size)
+                val migrated = rows.single()
+                assertEquals("s1", migrated.id)
+                assertEquals("c1", migrated.cropId)
+                assertEquals(4, migrated.gridRows)
+                assertEquals(4, migrated.gridCols)
+                assertEquals(16, migrated.scores().size)
+            } finally {
+                migratedDb.close()
+            }
+        } finally {
+            context.deleteDatabase(dbName)
+        }
+    }
+
     private fun Outcome<*>.isOk(): Boolean = this is Outcome.Ok
     private fun Outcome<*>.isRejected(): Boolean = this is Outcome.Rejected
 }

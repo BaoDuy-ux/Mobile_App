@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.agriculture_management.data.remote.FirebaseCloudSyncManager
 import com.example.agriculture_management.data.repository.FarmOperationsRepository
 import com.example.agriculture_management.data.repository.FarmRecordStatus
 import com.example.agriculture_management.data.repository.FieldSurveyRepository
@@ -37,6 +38,11 @@ import com.example.agriculture_management.data.repository.AuthRepository
 import com.example.agriculture_management.data.repository.LandPlotRepository
 import com.example.agriculture_management.data.repository.PlantingRepository
 import com.example.agriculture_management.data.repository.SharedPrefsAuthSessionStore
+import com.example.agriculture_management.core.Outcome
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.agriculture_management.domain.model.LandPlot
 import com.example.agriculture_management.domain.model.PlantingSummary
 import com.example.agriculture_management.feature.auth.AuthViewModel
@@ -63,9 +69,14 @@ fun GreenFarmApp(store: FarmState? = null) {
         themePrefs.edit().putBoolean("dark", value).apply()
     }
     val database = remember { FarmDatabaseProvider.get(context.applicationContext) }
+    val cloudSyncManager = remember(context, database) {
+        FirebaseCloudSyncManager(context.applicationContext, database, SystemAppClock)
+    }
+    val cloudSyncState by cloudSyncManager.state.collectAsState()
+    val appScope = rememberCoroutineScope()
 
-    val authRepository = remember(database, context) {
-        AuthRepository(database, SharedPrefsAuthSessionStore(context.applicationContext), SystemAppClock)
+    val authRepository = remember(database, context, cloudSyncManager) {
+        AuthRepository(database, SharedPrefsAuthSessionStore(context.applicationContext), SystemAppClock, cloudSyncManager)
     }
     val authViewModel: AuthViewModel = viewModel(factory = AuthViewModel.Factory(authRepository))
     val authState by authViewModel.uiState.collectAsState()
@@ -155,6 +166,33 @@ fun GreenFarmApp(store: FarmState? = null) {
         }
     }
 
+    LaunchedEffect(
+        authState.isLoggedIn,
+        cloudSyncState.signedIn,
+        authState.user,
+        authState.farm,
+        plotState.plots,
+        plotState.crops,
+        plotState.plantings,
+        plotState.plantingHistory,
+        opsState.activities,
+        opsState.harvests,
+        opsState.sales,
+        opsState.expenses,
+        opsState.reminders,
+        surveys
+    ) {
+        val currentUser = authState.user ?: return@LaunchedEffect
+        val currentFarm = authState.farm ?: return@LaunchedEffect
+        if (!authState.isLoggedIn || !cloudSyncState.signedIn || plotState.loading || opsState.loading) {
+            return@LaunchedEffect
+        }
+        delay(3_000L)
+        withContext(Dispatchers.IO) {
+            cloudSyncManager.pushSnapshot(currentUser, currentFarm)
+        }
+    }
+
     LaunchedEffect(plotState.error) {
         plotState.error?.let { message(it); plotViewModel.clearError() }
     }
@@ -240,7 +278,8 @@ fun GreenFarmApp(store: FarmState? = null) {
                                 FieldOverview(
                                     roomLands, plotState.plantings, surveys,
                                     allLands = { go(Screen.Lands) },
-                                    detail = { selectedLand = it; go(Screen.LandDetail) }
+                                    detail = { selectedLand = it; go(Screen.LandDetail) },
+                                    crops = plotState.crops
                                 )
                             }
                         )
@@ -274,8 +313,8 @@ fun GreenFarmApp(store: FarmState? = null) {
                                 editPhoto = { editing = true; go(Screen.AddLand) },
                                 startPlanting = { go(Screen.AddPlanting) },
                                 openLogs = { go(Screen.Logs) },
-                                saveSurvey = { scores, moisture, note, estimate ->
-                                    surveyRepository.record(activeFarmId, land.id, scores, note, estimate, moisture)
+                                saveSurvey = { scores, moisture, note, estimate, cropId, rows, cols ->
+                                    surveyRepository.record(activeFarmId, land.id, scores, note, estimate, moisture, cropId, rows, cols)
                                 },
                                 deleteSurvey = { surveyRepository.delete(activeFarmId, it) },
                                 water = { minutes, note, onSaved ->
@@ -285,7 +324,14 @@ fun GreenFarmApp(store: FarmState? = null) {
                                     if (plantingId != null) operationsViewModel.addReminder(plantingId, title, date, onSaved)
                                 },
                                 moveTask = operationsViewModel::moveTask,
-                                postpone = { operationsViewModel.postponeTask(it) { message("Đã dời lịch tưới thêm 1 giờ") } }
+                                postpone = { operationsViewModel.postponeTask(it) { message("Đã dời lịch tưới thêm 1 giờ") } },
+                                plantings = all,
+                                crops = plotState.crops,
+                                onSplitPlot = { parts ->
+                                    plotViewModel.splitPlot(land.id, parts) {
+                                        message("Đã chia thành ${parts.size} thửa đất nhỏ")
+                                    }
+                                }
                             )
                         } else {
                             EmptyScreen(::back) { editing = false; go(Screen.AddLand) }
@@ -328,7 +374,13 @@ fun GreenFarmApp(store: FarmState? = null) {
                                     plotViewModel.activatePlanting(plantingId) {
                                         message("Đã kích hoạt vụ trồng")
                                     }
-                                }
+                                },
+                                onSplitPlot = { parts ->
+                                    plotViewModel.splitPlot(land.id, parts) {
+                                        message("Đã chia thành ${parts.size} thửa đất nhỏ")
+                                    }
+                                },
+                                saving = plotState.saving
                             )
                         } else {
                             EmptyScreen(::back) { editing = false; go(Screen.AddLand) }
@@ -438,7 +490,38 @@ fun GreenFarmApp(store: FarmState? = null) {
                         Screen.Inventory -> InventoryScreen(state, ::back, plotState.crops, operationsViewModel, activeFarmId)
                         Screen.Reminders -> RemindersScreen(state, ::back, operationsViewModel, roomLands, plotState.plantings)
                         Screen.Settings -> SettingsScreen(state, ::back, ::go, ::message, operationsViewModel, ::setAppearance)
-                        Screen.Backup -> BackupScreen(state, ::back, ::message, operationsViewModel)
+                        Screen.Backup -> BackupScreen(
+                            state = state,
+                            back = ::back,
+                            message = ::message,
+                            operationsViewModel = operationsViewModel,
+                            cloudSyncState = cloudSyncState,
+                            onCloudSyncUp = {
+                                val u = authState.user
+                                val f = authState.farm
+                                if (u == null || f == null) {
+                                    message("Vui lòng đăng nhập để đồng bộ lên Firebase")
+                                } else {
+                                    appScope.launch {
+                                        when (val out = withContext(Dispatchers.IO) { cloudSyncManager.pushSnapshot(u, f) }) {
+                                            is Outcome.Ok -> message("Đã đồng bộ dữ liệu lên Firebase")
+                                            is Outcome.Rejected -> message(out.reasons.firstOrNull() ?: "Đồng bộ thất bại")
+                                        }
+                                    }
+                                }
+                            },
+                            onCloudSyncDown = {
+                                appScope.launch {
+                                    when (val out = withContext(Dispatchers.IO) { cloudSyncManager.pullAndRestoreSnapshot() }) {
+                                        is Outcome.Ok -> message(
+                                            if (out.value) "Đã tải và khôi phục dữ liệu từ Firebase"
+                                            else "Chưa có bản sao lưu nào trên Firebase"
+                                        )
+                                        is Outcome.Rejected -> message(out.reasons.firstOrNull() ?: "Không thể tải từ Firebase")
+                                    }
+                                }
+                            }
+                        )
                         Screen.Profile -> ProfileScreen(
                             state = state,
                             back = ::back,
@@ -446,6 +529,7 @@ fun GreenFarmApp(store: FarmState? = null) {
                             user = authState.user,
                             farmName = authState.farm?.name.orEmpty(),
                             farmAddress = authState.farm?.address.orEmpty(),
+                            cloudSyncState = cloudSyncState,
                             onUpdateProfile = { name, email, phone, onDone ->
                                 authViewModel.updateProfile(name, email, phone, onDone)
                             },
@@ -462,7 +546,17 @@ fun GreenFarmApp(store: FarmState? = null) {
                                 route = Screen.Login.name
                             }
                         )
-                        Screen.More -> MoreScreen(state, ::back, ::go, ::message, operationsViewModel)
+                        Screen.More -> MoreScreen(
+                            state = state,
+                            back = ::back,
+                            go = ::go,
+                            message = ::message,
+                            operationsViewModel = operationsViewModel,
+                            farmName = authState.farm?.name.orEmpty(),
+                            farmAddress = authState.farm?.address.orEmpty(),
+                            ownerName = authState.user?.displayName.orEmpty(),
+                            plotCount = roomLands.size
+                        )
                         Screen.Empty -> EmptyScreen(::back) { editing = false; go(Screen.AddLand) }
                         Screen.Record -> RecordScreen(
                             kind = recordKind,
@@ -471,7 +565,8 @@ fun GreenFarmApp(store: FarmState? = null) {
                             plantings = plotState.plantings,
                             crops = plotState.crops,
                             operationsViewModel = operationsViewModel,
-                            lands = roomLands
+                            lands = roomLands,
+                            onCreatePlanting = { go(Screen.AddPlanting) }
                         ) {
                             back()
                             message("Đã lưu hoạt động")

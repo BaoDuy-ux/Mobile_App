@@ -50,6 +50,17 @@ class FarmOperationsViewModel(
         observeAllStreams()
     }
 
+    private data class StreamSnapshot(
+        val activities: List<ActivityRecordRow>,
+        val harvests: List<HarvestRecordRow>,
+        val inventory: List<CropInventoryBalanceRow>,
+        val stockLots: List<StockLotDetailRow>,
+        val sales: List<SaleEntity>,
+        val expenses: List<ExpenseEntity>,
+        val reminders: List<ReminderRow>,
+        val report: FarmReportSummary
+    )
+
     private fun observeAllStreams() {
         viewModelScope.launch {
             try {
@@ -71,7 +82,7 @@ class FarmOperationsViewModel(
 
                 combine(primaryFlow, secondaryFlow) { primary, (exps, rems, rep) ->
                     @Suppress("UNCHECKED_CAST")
-                    _uiState.value.copy(
+                    StreamSnapshot(
                         activities = primary[0] as List<ActivityRecordRow>,
                         harvests = primary[1] as List<HarvestRecordRow>,
                         inventory = primary[2] as List<CropInventoryBalanceRow>,
@@ -79,11 +90,22 @@ class FarmOperationsViewModel(
                         sales = primary[4] as List<SaleEntity>,
                         expenses = exps,
                         reminders = rems,
-                        report = rep,
-                        loading = false
+                        report = rep
                     )
-                }.collect { state ->
-                    _uiState.value = state
+                }.collect { snap ->
+                    _uiState.update { current ->
+                        current.copy(
+                            activities = snap.activities,
+                            harvests = snap.harvests,
+                            inventory = snap.inventory,
+                            stockLots = snap.stockLots,
+                            sales = snap.sales,
+                            expenses = snap.expenses,
+                            reminders = snap.reminders,
+                            report = snap.report,
+                            loading = false
+                        )
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

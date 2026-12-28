@@ -143,9 +143,9 @@ class FarmOperationsViewModelTest {
     fun landPlotViewModel_loadsDefaultsCreatesPlotPlantingAndSurfacesErrors() = runBlocking {
         val vm = LandPlotViewModel(plotRepository, plantingRepository)
 
-        waitUntil { !vm.uiState.loading && vm.uiState.plots.size == 3 && vm.uiState.crops.size == 5 }
+        waitUntil { !vm.uiState.loading && vm.uiState.plots.size == 3 && vm.uiState.crops.size == 4 }
         assertEquals(3, vm.uiState.plots.size)
-        assertEquals(5, vm.uiState.crops.size)
+        assertEquals(4, vm.uiState.crops.size)
 
         // Create plot
         var savedPlotId: String? = null
@@ -166,5 +166,30 @@ class FarmOperationsViewModelTest {
             CreatePlanting(savedPlotId!!, cropId, 5_000L, "2026-10-05", "2026-11-10")
         ) { plantingSaved = true }
         waitUntil { plantingSaved && vm.uiState.plantings.any { it.plotId == savedPlotId } }
+    }
+
+    @Test
+    fun farmOperationsViewModel_allowsBackToBackHarvestsWithoutStuckSavingFlag() = runBlocking {
+        plotRepository.ensureDefaultFarm()
+        plantingRepository.ensureDefaultCrops(farmId)
+        val plot = plotRepository.observePlots(farmId).first().first()
+        val crop = plantingRepository.observeCrops(farmId).first().first { it.name == "Rau cải" }
+        val plantingId = plantingRepository.create(
+            farmId,
+            CreatePlanting(plot.id, crop.id, 10_000L, "2026-10-01", "2026-11-01")
+        ).getOrThrow()
+
+        val vm = FarmOperationsViewModel.Factory(opsRepository, farmId)
+            .create(FarmOperationsViewModel::class.java)
+        waitUntil { !vm.uiState.value.loading }
+
+        repeat(4) { i ->
+            var done = false
+            vm.recordHarvest(plantingId, crop.id, 5, "Đợt $i") { done = true }
+            waitUntil { done && !vm.uiState.value.saving }
+        }
+        waitUntil { vm.uiState.value.inventory.first { it.cropId == crop.id }.totalKg == 20 }
+        assertEquals(4, vm.uiState.value.stockLots.size)
+        assertFalse(vm.uiState.value.saving)
     }
 }

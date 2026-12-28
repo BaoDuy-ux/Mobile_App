@@ -6,6 +6,7 @@ import com.example.agriculture_management.data.local.entity.FarmEntity
 import com.example.agriculture_management.data.local.entity.LandPlotEntity
 import com.example.agriculture_management.data.local.entity.UserEntity
 import com.example.agriculture_management.domain.model.LandPlot
+import com.example.agriculture_management.domain.model.SplitPlotPart
 import com.example.agriculture_management.platform.clock.AppClock
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -110,6 +111,69 @@ class LandPlotRepository(
             dao.unarchive(plotId, clock.nowEpochMs())
         }
         Result.success(Unit)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    suspend fun splitPlot(
+        farmId: String,
+        sourcePlotId: String,
+        parts: List<SplitPlotPart>
+    ): Result<List<LandPlot>> = try {
+        require(parts.size in 2..12) { "Cần chia thành từ 2 đến 12 thửa đất nhỏ." }
+        parts.forEachIndexed { index, part ->
+            require(part.name.isNotBlank()) { "Tên thửa thứ ${index + 1} không được để trống." }
+            require(part.areaM2 > 0L) { "Diện tích thửa thứ ${index + 1} phải lớn hơn 0 m²." }
+        }
+        val result = database.withTransaction {
+            val source = requireNotNull(dao.findById(sourcePlotId)) {
+                "Thửa đất không tồn tại hoặc đã được ẩn."
+            }
+            require(source.farmId == farmId) { "Thửa đất không thuộc nông trại hiện tại." }
+            require(source.areaM2 >= 2L) { "Diện tích thửa đất quá nhỏ để chia tiếp (tối thiểu 2 m²)." }
+            val totalArea = parts.sumOf { it.areaM2 }
+            require(totalArea == source.areaM2) {
+                "Tổng diện tích các thửa chia ($totalArea m²) phải bằng diện tích thửa gốc (${source.areaM2} m²)."
+            }
+            val occupied = database.plantingDao().occupiedArea(sourcePlotId)
+            val firstAreaX100 = Math.multiplyExact(parts.first().areaM2, 100L)
+            if (firstAreaX100 < occupied) {
+                val minFirstM2 = (occupied + 99L) / 100L
+                throw IllegalArgumentException(
+                    "Thửa đầu tiên (giữ các vụ đang trồng) cần tối thiểu $minFirstM2 m²."
+                )
+            }
+            val now = clock.nowEpochMs()
+            val first = parts.first()
+            val updatedSource = source.copy(
+                name = first.name.trim(),
+                areaM2 = first.areaM2,
+                note = first.note.trim().ifBlank { source.note },
+                updatedAt = now
+            )
+            dao.update(updatedSource)
+
+            val created = parts.drop(1).mapIndexed { index, part ->
+                val entity = LandPlotEntity(
+                    id = UUID.randomUUID().toString(),
+                    farmId = source.farmId,
+                    name = part.name.trim(),
+                    areaM2 = part.areaM2,
+                    location = source.location,
+                    note = part.note.trim().ifBlank { source.note },
+                    photoUri = source.photoUri,
+                    archived = false,
+                    createdAt = now + index + 1L,
+                    updatedAt = now
+                )
+                dao.insert(entity)
+                entity.toDomain()
+            }
+            listOf(updatedSource.toDomain()) + created
+        }
+        Result.success(result)
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {

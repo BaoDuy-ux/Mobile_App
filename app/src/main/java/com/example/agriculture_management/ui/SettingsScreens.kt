@@ -26,8 +26,16 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.agriculture_management.data.local.entity.UserEntity
+import com.example.agriculture_management.data.remote.CloudSyncState
 import com.example.agriculture_management.feature.operations.FarmOperationsViewModel
+import com.example.agriculture_management.platform.file.FarmPdfExporter
+import com.example.agriculture_management.platform.file.FarmPdfInventoryItem
+import com.example.agriculture_management.platform.file.FarmPdfReportData
 import com.example.agriculture_management.platform.reminder.ReminderNotificationWorker
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 private const val LOCAL_ROOM_BACKUP_FILE = "latest_room_backup.json"
@@ -143,9 +151,13 @@ fun BackupScreen(
     state: FarmState,
     back: () -> Unit,
     message: (String) -> Unit,
-    operationsViewModel: FarmOperationsViewModel? = null
+    operationsViewModel: FarmOperationsViewModel? = null,
+    cloudSyncState: CloudSyncState? = null,
+    onCloudSyncUp: (() -> Unit)? = null,
+    onCloudSyncDown: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    var confirmCloudRestore by remember { mutableStateOf(false) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
             if (operationsViewModel != null) {
@@ -185,7 +197,51 @@ fun BackupScreen(
     }
 
     Page("Sao lưu dữ liệu", back) {
-        Column(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (cloudSyncState != null) {
+            FarmCard(Modifier.padding(bottom = 16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    IconTile(Icons.Outlined.CloudDone, if (cloudSyncState.signedIn) Forest else Muted, 46)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Đồng bộ đám mây Firebase", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        val statusText = when {
+                            !cloudSyncState.available -> "Chưa gắn google-services.json (đang lưu cục bộ)"
+                            cloudSyncState.syncing -> "Đang đồng bộ dữ liệu..."
+                            cloudSyncState.signedIn -> "Đã kết nối: ${cloudSyncState.cloudEmail}"
+                            else -> "Đăng nhập bằng email để tự động sao lưu lên mây"
+                        }
+                        Text(statusText, fontSize = 12.sp, color = Muted)
+                        cloudSyncState.lastSyncedAt?.let { ts ->
+                            val formatted = java.time.Instant.ofEpochMilli(ts)
+                                .atZone(java.time.ZoneId.systemDefault())
+                                .format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy · HH:mm"))
+                            Text("Đồng bộ gần nhất: $formatted", fontSize = 11.sp, color = Forest)
+                        }
+                        cloudSyncState.lastError?.takeIf { it.isNotBlank() }?.let { err ->
+                            Text(err, fontSize = 11.sp, color = Coral)
+                        }
+                    }
+                }
+                if (cloudSyncState.available && cloudSyncState.signedIn) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = { onCloudSyncUp?.invoke() },
+                            enabled = !cloudSyncState.syncing,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = FarmColors.action, contentColor = Color.White)
+                        ) { Text(if (cloudSyncState.syncing) "Đang gửi..." else "Đẩy lên mây", fontSize = 12.sp) }
+                        OutlinedButton(
+                            onClick = { confirmCloudRestore = true },
+                            enabled = !cloudSyncState.syncing,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) { Text("Tải từ mây", fontSize = 12.sp) }
+                    }
+                }
+            }
+        }
+        Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             IconTile(Icons.Outlined.CloudUpload, Forest, 90)
             Text("Bảo vệ dữ liệu nông trại của bạn", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 22.dp, bottom = 8.dp))
             Text("Sao lưu toàn bộ thửa đất, cây trồng, vụ trồng, kho, thu chi và tài khoản.", color = Muted, fontSize = 13.sp)
@@ -244,6 +300,23 @@ fun BackupScreen(
             modifier = Modifier.padding(top = 20.dp)
         )
     }
+
+    if (confirmCloudRestore) {
+        AlertDialog(
+            onDismissRequest = { confirmCloudRestore = false },
+            title = { Text("Khôi phục từ Firebase?") },
+            text = { Text("Dữ liệu trên máy sẽ được hợp nhất / khôi phục theo bản sao lưu mới nhất trên đám mây Firebase.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmCloudRestore = false
+                    onCloudSyncDown?.invoke()
+                }) { Text("Tải về") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmCloudRestore = false }) { Text("Hủy") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -254,6 +327,7 @@ fun ProfileScreen(
     user: UserEntity? = null,
     farmName: String = "",
     farmAddress: String = "",
+    cloudSyncState: CloudSyncState? = null,
     onUpdateProfile: (displayName: String, email: String, phone: String, onDone: () -> Unit) -> Unit = { name, email, _, done ->
         operationsViewModel?.updateProfile(name, email)
         done()
@@ -345,12 +419,6 @@ fun ProfileScreen(
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF9E3E0), contentColor = Coral)
         ) { Text("Đăng xuất") }
-        Text(
-            "Tài khoản và dữ liệu lưu bảo mật trên thiết bị",
-            color = Muted,
-            fontSize = 11.sp,
-            modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 16.dp)
-        )
     }
 
     if (editProfile) {
@@ -484,9 +552,14 @@ fun MoreScreen(
     back: () -> Unit,
     go: (Screen) -> Unit,
     message: (String) -> Unit,
-    operationsViewModel: FarmOperationsViewModel? = null
+    operationsViewModel: FarmOperationsViewModel? = null,
+    farmName: String = "",
+    farmAddress: String = "",
+    ownerName: String = state.name,
+    plotCount: Int = state.lands.size
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val opsState = operationsViewModel?.uiState?.collectAsState()?.value
     val logsToExport = remember(opsState, state.logs.toList()) {
         if (opsState != null) buildRoomLogs(opsState) else state.logs.toList()
@@ -494,6 +567,7 @@ fun MoreScreen(
 
     var info by rememberSaveable { mutableStateOf("") }
     var exportDialog by rememberSaveable { mutableStateOf(false) }
+    var exportingPdf by remember { mutableStateOf(false) }
 
     val csv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         if (uri != null) {
@@ -521,37 +595,44 @@ fun MoreScreen(
     }
 
     val pdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
-        if (uri != null) {
-            message(
-                if (runCatching {
-                        val document = android.graphics.pdf.PdfDocument()
-                        try {
-                            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                                textSize = 12f
-                                color = android.graphics.Color.rgb(40, 60, 35)
-                            }
-                            val rows = listOf("NÔNG SẢN XANH — NHẬT KÝ NÔNG TRẠI", "Ngày xuất: ${today()}", "") +
-                                logsToExport.flatMap { log ->
-                                    val unit = when (log.kind) {
-                                        0 -> "kg"
-                                        1, 2 -> "VND"
-                                        else -> ""
-                                    }
-                                    val valueSuffix = if (log.amount > 0 && unit.isNotEmpty()) " • ${number(log.amount)} $unit" else ""
-                                    listOf("${log.date} • ${log.title}", "${log.detail}$valueSuffix", "")
-                                }
-                            rows.chunked(32).forEachIndexed { index, lines ->
-                                val page = document.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(595, 842, index + 1).create())
-                                lines.forEachIndexed { line, text -> page.canvas.drawText(text.take(80), 36f, 48f + line * 23f, paint) }
-                                document.finishPage(page)
-                            }
-                            checkNotNull(context.contentResolver.openOutputStream(uri)).use { document.writeTo(it) }
-                        } finally {
-                            document.close()
-                        }
-                    }.isSuccess
-                ) "Đã xuất nhật ký PDF" else "Không thể xuất tệp"
+        if (uri != null && !exportingPdf) {
+            exportingPdf = true
+            val inventoryItems = if (opsState != null) {
+                opsState.inventory.map { FarmPdfInventoryItem(it.cropName, it.totalKg) }
+            } else {
+                state.products.map { FarmPdfInventoryItem(it.name, it.quantity) }
+            }
+            val reportData = FarmPdfReportData(
+                farmName = farmName,
+                farmAddress = farmAddress,
+                ownerName = ownerName,
+                exportedDate = today(),
+                plotCount = plotCount,
+                totalHarvestGrams = opsState?.report?.totalHarvestGrams
+                    ?: (logsToExport.filter { it.kind == 0 }.sumOf { it.amount.toLong() } * 1000L),
+                totalRevenueVnd = opsState?.report?.totalRevenueVnd
+                    ?: logsToExport.filter { it.kind == 1 }.sumOf { it.amount.toLong() },
+                totalExpenseVnd = opsState?.report?.totalExpenseVnd
+                    ?: logsToExport.filter { it.kind == 2 }.sumOf { it.amount.toLong() },
+                inventory = inventoryItems,
+                logs = logsToExport
             )
+            scope.launch {
+                try {
+                    val ok = withContext(Dispatchers.IO) {
+                        runCatching {
+                            checkNotNull(context.contentResolver.openOutputStream(uri)).use { out ->
+                                FarmPdfExporter.writeReportPdf(reportData, out)
+                            }
+                        }.isSuccess
+                    }
+                    message(if (ok) "Đã xuất báo cáo PDF" else "Không thể xuất tệp PDF")
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } finally {
+                    exportingPdf = false
+                }
+            }
         }
     }
 
@@ -585,13 +666,19 @@ fun MoreScreen(
     if (exportDialog) {
         AlertDialog(
             onDismissRequest = { exportDialog = false },
-            title = { Text("Xuất nhật ký") },
-            text = { Text("Chọn định dạng để lưu danh sách hoạt động, thu hoạch, bán hàng và chi phí từ Room.") },
+            title = { Text("Xuất báo cáo & nhật ký") },
+            text = { Text("Chọn định dạng CSV (bảng dữ liệu) hoặc PDF (mẫu báo cáo A4 gồm tổng quan KPI, tồn kho và bảng nhật ký).") },
             confirmButton = {
-                TextButton(onClick = { exportDialog = false; csv.launch("nhat-ky-nong-trai.csv") }) { Text("CSV") }
+                TextButton(
+                    enabled = !exportingPdf,
+                    onClick = {
+                        exportDialog = false
+                        pdf.launch("bao-cao-nong-san-xanh-${java.time.LocalDate.now()}.pdf")
+                    }
+                ) { Text("PDF (Báo cáo A4)") }
             },
             dismissButton = {
-                TextButton(onClick = { exportDialog = false; pdf.launch("nhat-ky-nong-trai.pdf") }) { Text("PDF") }
+                TextButton(onClick = { exportDialog = false; csv.launch("nhat-ky-nong-trai.csv") }) { Text("CSV") }
             }
         )
     }

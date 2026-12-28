@@ -40,4 +40,49 @@ class FieldTerrainGeometryTest {
         assertNull(survey.hit(bounds.at(.99f, .01f)))
         assertNull(survey.hit(bounds.at(.01f, .99f)))
     }
+
+    @Test
+    fun supportsFinerAndRectangularGrids() {
+        val viewport = IntSize(1080, 660)
+        listOf(4 to 4, 5 to 5, 3 to 5, 6 to 6).forEach { (rows, cols) ->
+            val geometry = TerrainGeometry(viewport, -.27f, .91f, 1f, gridRows = rows, gridCols = cols)
+            val survey = geometry.survey
+            val expectedCount = rows * cols
+            assertEquals(expectedCount, survey.zones.size)
+            assertEquals((0 until expectedCount).toSet(), survey.zones.map { it.index }.toSet())
+            assertEquals((rows - 1) + (cols - 1), survey.dividers.size)
+            survey.zones.forEach { zone ->
+                assertEquals(zone.index, survey.hit(zone.anchor))
+            }
+            assertEquals("A1", terrainZoneName(0, cols))
+            assertEquals("${'A' + rows - 1}$cols", terrainZoneName(expectedCount - 1, cols))
+        }
+    }
+
+    @Test
+    fun surveyBoundsResizeMoveAndCornerDragStayClamped() {
+        val initial = SurveyBounds(.2f, .2f, .6f, .6f)
+        val wider = initial.resized(.8f, .5f)
+        assertEquals(.8f, wider.width, 0.001f)
+        assertEquals(.5f, wider.height, 0.001f)
+        assertEquals(true, wider.isValid)
+
+        val tiny = initial.resized(0.01f, 0.01f)
+        assertEquals(SurveyBounds.MIN_SPAN, tiny.width, 0.001f)
+        assertEquals(SurveyBounds.MIN_SPAN, tiny.height, 0.001f)
+
+        val moved = initial.moved(0.9f, -0.9f)
+        assertEquals(1f, moved.right, 0.001f)
+        assertEquals(0f, moved.top, 0.001f)
+        assertEquals(initial.width, moved.width, 0.001f)
+
+        val draggedTL = initial.dragCorner(0, Offset(.1f, .15f))
+        assertEquals(.1f, draggedTL.left, 0.001f)
+        assertEquals(.15f, draggedTL.top, 0.001f)
+        assertEquals(.6f, draggedTL.right, 0.001f)
+
+        val draggedPastMin = initial.dragCorner(2, Offset(.1f, .1f))
+        assertEquals(SurveyBounds.MIN_SPAN, draggedPastMin.width, 0.001f)
+        assertEquals(SurveyBounds.MIN_SPAN, draggedPastMin.height, 0.001f)
+    }
 }

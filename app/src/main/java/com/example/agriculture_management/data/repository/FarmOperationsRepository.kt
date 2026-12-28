@@ -168,6 +168,9 @@ class FarmOperationsRepository(
         return Outcome.Ok(Unit)
     }
 
+    private fun newLotCode(dateCode: String): String =
+        "LOT-$dateCode-${java.util.UUID.randomUUID().toString().replace("-", "").take(8).uppercase()}"
+
     suspend fun recordHarvest(
         farmId: String = LandPlotRepository.DEFAULT_FARM_ID,
         plantingId: String,
@@ -190,52 +193,66 @@ class FarmOperationsRepository(
         val cleanPhoto = photoUri?.trim()?.ifBlank { null }
         val quantityGrams = quantityKg.toLong() * 1000L
         val dateCode = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(harvestedAt))
-        val harvest = HarvestEntity(
-            id = EntityId.new("harv").value,
-            plantingId = plantingId,
-            quantityGrams = quantityGrams,
-            harvestedAt = harvestedAt,
-            note = note.trim(),
-            photoUri = cleanPhoto,
-            createdAt = now
-        )
-        val lot = StockLotEntity(
-            id = EntityId.new("lot").value,
-            farmId = farmId,
-            cropId = cropId,
-            harvestId = harvest.id,
-            lotCode = "LOT-$dateCode-${harvest.id.takeLast(4).uppercase()}",
-            receivedAt = harvestedAt,
-            expiresOn = expiresOn,
-            createdAt = now
-        )
-        val movement = StockMovementEntity(
-            id = EntityId.new("mov").value,
-            lotId = lot.id,
-            saleItemId = null,
-            type = "HARVEST_IN",
-            quantityDeltaGrams = quantityGrams,
-            occurredAt = harvestedAt,
-            reason = note.ifBlank { "Nhập kho từ thu hoạch" }
-        )
-        val activity = ActivityEntity(
-            id = EntityId.new("act").value,
-            plantingId = plantingId,
-            type = "HARVEST",
-            title = "Thu hoạch ${quantityKg}kg",
-            performedAt = harvestedAt,
-            note = note.trim(),
-            photoUri = cleanPhoto,
-            createdAt = now
-        )
 
-        database.withTransaction {
+        return database.withTransaction {
+            val planting = database.plantingDao().findById(plantingId)
+                ?: return@withTransaction Outcome.Rejected(listOf("Không tìm thấy vụ trồng cần thu hoạch."))
+            if (planting.endedOn != null || planting.status !in setOf("ACTIVE", "PLANNED")) {
+                return@withTransaction Outcome.Rejected(listOf("Vụ trồng này đã kết thúc, không thể ghi thu hoạch."))
+            }
+            val plot = database.plotDao().findAnyById(planting.plotId)
+                ?: return@withTransaction Outcome.Rejected(listOf("Không tìm thấy thửa đất của vụ trồng."))
+            if (plot.farmId != farmId) {
+                return@withTransaction Outcome.Rejected(listOf("Vụ trồng không thuộc nông trại hiện tại."))
+            }
+            val resolvedCropId = if (planting.cropId == cropId) cropId else planting.cropId
+            if (planting.status == "PLANNED") {
+                database.plantingDao().activate(plantingId, "ACTIVE", now)
+            }
+            val harvest = HarvestEntity(
+                id = EntityId.new("harv").value,
+                plantingId = plantingId,
+                quantityGrams = quantityGrams,
+                harvestedAt = harvestedAt,
+                note = note.trim(),
+                photoUri = cleanPhoto,
+                createdAt = now
+            )
+            val lot = StockLotEntity(
+                id = EntityId.new("lot").value,
+                farmId = farmId,
+                cropId = resolvedCropId,
+                harvestId = harvest.id,
+                lotCode = newLotCode(dateCode),
+                receivedAt = harvestedAt,
+                expiresOn = expiresOn,
+                createdAt = now
+            )
+            val movement = StockMovementEntity(
+                id = EntityId.new("mov").value,
+                lotId = lot.id,
+                saleItemId = null,
+                type = "HARVEST_IN",
+                quantityDeltaGrams = quantityGrams,
+                occurredAt = harvestedAt,
+                reason = note.ifBlank { "Nhập kho từ thu hoạch" }
+            )
+            val activity = ActivityEntity(
+                id = EntityId.new("act").value,
+                plantingId = plantingId,
+                type = "HARVEST",
+                title = "Thu hoạch ${quantityKg}kg",
+                performedAt = harvestedAt,
+                note = note.trim(),
+                photoUri = cleanPhoto,
+                createdAt = now
+            )
             inventoryDao.insertHarvest(harvest)
             inventoryDao.insertStockLot(lot)
             inventoryDao.insertStockMovement(movement)
             activityDao.insert(activity)
+            Outcome.Ok(harvest)
         }
-        return Outcome.Ok(harvest)
     }
 
     suspend fun recordSaleFifo(
@@ -347,7 +364,7 @@ class FarmOperationsRepository(
                     farmId = farmId,
                     cropId = crop.id,
                     harvestId = null,
-                    lotCode = "LOT-$dateCode-${lotId.takeLast(4).uppercase()}",
+                    lotCode = newLotCode(dateCode),
                     receivedAt = now,
                     expiresOn = null,
                     createdAt = now

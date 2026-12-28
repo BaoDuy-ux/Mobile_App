@@ -52,4 +52,16 @@ interface CropDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertDefaults(crops: List<CropEntity>)
+
+    @Query(
+        """
+        DELETE FROM crops
+        WHERE id = :legacyCropId
+          AND farmId = :farmId
+          AND LOWER(TRIM(name)) = 'khác'
+          AND NOT EXISTS (SELECT 1 FROM plantings WHERE cropId = crops.id)
+          AND NOT EXISTS (SELECT 1 FROM stock_lots WHERE cropId = crops.id)
+        """
+    )
+    suspend fun deleteUnusedLegacyDefaultCrop(farmId: String, legacyCropId: String)
 }
