@@ -123,7 +123,8 @@ fun buildRoomLogs(opsState: FarmOperationsUiState): List<FarmLog> {
             kind = 0,
             amount = (harv.quantityGrams / 1000L).toInt(),
             plotId = harv.plotId,
-            photoUri = harv.photoUri
+            photoUri = harv.photoUri,
+            lotId = harv.lotId.orEmpty()
         )
     }
 
@@ -160,7 +161,8 @@ fun LogCard(
     log: FarmLog,
     onVoid: (() -> Unit)? = null,
     onEditCare: (() -> Unit)? = null,
-    onDeleteCare: (() -> Unit)? = null
+    onDeleteCare: (() -> Unit)? = null,
+    onQr: (() -> Unit)? = null
 ) {
     FarmCard {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -204,6 +206,15 @@ fun LogCard(
                         modifier = Modifier.heightIn(min = 24.dp)
                     ) {
                         Text("Hủy", fontSize = 11.sp, color = Coral)
+                    }
+                }
+                if (onQr != null) {
+                    TextButton(
+                        onClick = onQr,
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        modifier = Modifier.heightIn(min = 24.dp)
+                    ) {
+                        Text("Mã QR", fontSize = 11.sp, color = Forest)
                     }
                 }
                 if (log.canEditCare && (onEditCare != null || onDeleteCare != null)) {
@@ -269,6 +280,7 @@ fun LogsScreen(
     state: FarmState,
     back: () -> Unit,
     operationsViewModel: FarmOperationsViewModel? = null,
+    farmId: String = "",
     add: () -> Unit
 ) {
     val opsState = operationsViewModel?.uiState?.collectAsState()?.value
@@ -289,6 +301,7 @@ fun LogsScreen(
     var voidTarget by remember { mutableStateOf<FarmLog?>(null) }
     var editCareTarget by remember { mutableStateOf<FarmLog?>(null) }
     var deleteCareTarget by remember { mutableStateOf<FarmLog?>(null) }
+    var qrLotId by remember { mutableStateOf<String?>(null) }
 
     Box(Modifier.fillMaxSize()) {
         Page("Nhật ký", back) {
@@ -317,7 +330,10 @@ fun LogsScreen(
                         { voidTarget = row }
                     } else null,
                     onEditCare = if (allowCare) { { editCareTarget = row } } else null,
-                    onDeleteCare = if (allowCare) { { deleteCareTarget = row } } else null
+                    onDeleteCare = if (allowCare) { { deleteCareTarget = row } } else null,
+                    onQr = if (farmId.isNotBlank() && row.kind == 0 && row.lotId.isNotBlank()) {
+                        { qrLotId = row.lotId }
+                    } else null
                 )
                 Spacer(Modifier.height(12.dp))
             }
@@ -410,6 +426,10 @@ fun LogsScreen(
         )
     }
 
+    qrLotId?.let { lotId ->
+        LotOriginQrDialog(farmId, lotId) { qrLotId = null }
+    }
+
     deleteCareTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { deleteCareTarget = null },
@@ -471,6 +491,7 @@ fun RecordScreen(
     var customerName by rememberSaveable { mutableStateOf("") }
     var expenseCategory by rememberSaveable { mutableStateOf("Vật tư") }
     var careCategory by rememberSaveable { mutableStateOf("Tưới nước") }
+    var isolationDays by rememberSaveable { mutableStateOf("7") }
     var date by rememberSaveable { mutableStateOf(today()) }
     var note by rememberSaveable { mutableStateOf("") }
     var photoUri by rememberSaveable { mutableStateOf("") }
@@ -672,6 +693,14 @@ fun RecordScreen(
             if (activeKind == 3) ReferenceFormRow("Công việc", careCategory, Icons.Outlined.Description,
                 choices = careCategoryOptions.map { it to it }, onChoice = { careCategory = it; if (title.isBlank()) title = it })
             if (activeKind >= 2) ReferenceEntry("Nội dung", title, { title = it; error = "" }, Icons.Outlined.Edit)
+            if (activeKind == 3 && careCategory == "Phun thuốc") {
+                ReferenceEntry(
+                    "Thời gian cách ly (ngày)", isolationDays,
+                    { isolationDays = it.filter(Char::isDigit).take(2); error = "" },
+                    Icons.Outlined.HealthAndSafety, "ngày", numeric = true
+                )
+                Text("Sau khi phun, không thu hoạch trong 1–90 ngày.", color = ReferenceMuted, fontSize = 11.sp)
+            }
             if (activeKind == 0) {
                 ReferenceFormRow(
                     "Hạn dùng (tùy chọn)",
@@ -813,6 +842,9 @@ fun RecordScreen(
                         error = "Chỉ có thể bán tối đa ${saleStock?.wholeKg ?: selectedCropStockKg} kg $crop vào ngày $date."
                     activeKind == 1 && operationsViewModel != null && saleAmountLong <= 0L ->
                         error = "Vui lòng nhập tổng tiền bán lớn hơn 0 đ."
+                    activeKind == 3 && careCategory == "Phun thuốc" &&
+                        isolationDays.toIntOrNull()?.let { it in 1..90 } != true ->
+                        error = "Thời gian cách ly thuốc phải từ 1 đến 90 ngày."
                     activeKind >= 2 && title.isBlank() -> error = "Vui lòng nhập nội dung."
                     activeKind == 0 && selectedCropStockKg.toLong() + quantity > Int.MAX_VALUE ->
                         error = "Khối lượng vượt giới hạn cho phép."
@@ -872,6 +904,7 @@ fun RecordScreen(
                                             note = finalNote,
                                             performedAt = occurredAtMillis,
                                             photoUri = photoUri.ifBlank { null },
+                                            isolationDays = if (careCategory == "Phun thuốc") isolationDays.toIntOrNull() else null,
                                             onSuccess = saved
                                         )
                                     }

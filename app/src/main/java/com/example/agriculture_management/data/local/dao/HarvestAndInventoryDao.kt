@@ -20,7 +20,8 @@ data class HarvestRecordRow(
     val quantityGrams: Long,
     val harvestedAt: Long,
     val note: String,
-    val photoUri: String? = null
+    val photoUri: String? = null,
+    val lotId: String? = null
 )
 
 data class CropInventoryBalanceRow(
@@ -53,15 +54,26 @@ data class StockLotDetailRow(
     val availableKg: Int get() = (availableGrams / 1000L).toInt()
 }
 
-data class Origin(val farm: String, val plot: String?, val planted: String?,
-                  val harvest: Long?, val careCount: Int)
+data class Origin(
+    val farm: String,
+    val plot: String?,
+    val planted: String?,
+    val harvest: Long?,
+    val careCount: Int,
+    val cropName: String? = null,
+    val lotCode: String? = null,
+    val receivedAt: Long? = null,
+    val expiresOn: String? = null
+)
 
 @Dao
 interface HarvestAndInventoryDao {
     @Query("""SELECT f.name AS farm, p.name AS plot, v.plantedOn AS planted,
         h.harvestedAt AS harvest,
-        (SELECT COUNT(*) FROM activities a WHERE a.plantingId=v.id AND a.type != 'HARVEST' AND a.performedAt<=h.harvestedAt) AS careCount
+        (SELECT COUNT(*) FROM activities a WHERE a.plantingId=v.id AND a.type != 'HARVEST' AND a.performedAt<=h.harvestedAt) AS careCount,
+        c.name AS cropName, l.lotCode AS lotCode, l.receivedAt AS receivedAt, l.expiresOn AS expiresOn
         FROM stock_lots l JOIN farms f ON f.id=l.farmId
+        LEFT JOIN crops c ON c.id=l.cropId
         LEFT JOIN harvests h ON h.id=l.harvestId
         LEFT JOIN plantings v ON v.id=h.plantingId
         LEFT JOIN plots p ON p.id=v.plotId AND p.farmId=l.farmId
@@ -140,7 +152,8 @@ interface HarvestAndInventoryDao {
                h.quantityGrams AS quantityGrams,
                h.harvestedAt AS harvestedAt,
                h.note AS note,
-               h.photoUri AS photoUri
+               h.photoUri AS photoUri,
+               (SELECT sl.id FROM stock_lots sl WHERE sl.harvestId = h.id ORDER BY sl.createdAt ASC LIMIT 1) AS lotId
         FROM harvests h
         INNER JOIN plantings p ON p.id = h.plantingId
         INNER JOIN plots pl ON pl.id = p.plotId

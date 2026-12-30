@@ -124,6 +124,7 @@ class FarmOperationsViewModel(
         note: String,
         performedAt: Long? = null,
         photoUri: String? = null,
+        isolationDays: Int? = null,
         onSuccess: () -> Unit = {}
     ) = executeMutation(onSuccess) {
         if (performedAt != null) {
@@ -133,7 +134,8 @@ class FarmOperationsViewModel(
                 title = title,
                 note = note,
                 performedAt = performedAt,
-                photoUri = photoUri
+                photoUri = photoUri,
+                isolationDays = isolationDays
             )
         } else {
             repository.recordCareActivity(
@@ -141,7 +143,8 @@ class FarmOperationsViewModel(
                 type = type,
                 title = title,
                 note = note,
-                photoUri = photoUri
+                photoUri = photoUri,
+                isolationDays = isolationDays
             )
         }
     }

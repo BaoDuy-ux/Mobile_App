@@ -255,7 +255,13 @@ private fun heatColor(value: Double): Color {
     return lerp(heatRamp[index], heatRamp[index + 1], ((value - index * 25) / 25).toFloat().coerceIn(0f, 1f))
 }
 
-private fun DrawScope.drawSurvey(layout: SurveyLayout, values: List<Double?>, selectedZone: Int = -1) {
+private fun DrawScope.drawSurvey(
+    layout: SurveyLayout,
+    values: List<Double?>,
+    selectedZone: Int = -1,
+    cropColors: List<Color?> = emptyList(),
+    cropLabels: List<String?> = emptyList()
+) {
     val outline = path(layout.outline)
     val shadow = Color(0xC2182B20)
     val line = Color(0xDFF7F9E7)
@@ -263,7 +269,9 @@ private fun DrawScope.drawSurvey(layout: SurveyLayout, values: List<Double?>, se
     clipPath(outline) {
         for (zone in layout.zones) {
             val value = values.getOrNull(zone.index)?.takeIf { it in 0.0..100.0 }
-            val fill = value?.let { heatColor(it).copy(alpha = .64f) } ?: Color.Transparent
+            val fill = value?.let { heatColor(it).copy(alpha = .64f) }
+                ?: cropColors.getOrNull(zone.index)?.copy(alpha = .58f)
+                ?: Color.Transparent
             drawPath(path(zone.face), fill)
         }
         for ((start, end) in layout.dividers) {
@@ -299,18 +307,38 @@ private fun DrawScope.drawSurvey(layout: SurveyLayout, values: List<Double?>, se
     val metrics = label.fontMetrics
     val padding = if (maxDim >= 5) 3.dp.toPx() else 5.dp.toPx()
     val height = metrics.descent - metrics.ascent + if (maxDim >= 5) 2.5.dp.toPx() else 4.dp.toPx()
+    val cropTextSize = label.textSize * 0.86f
+    val cropPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = cropTextSize
+        typeface = Typeface.DEFAULT_BOLD
+        textAlign = Paint.Align.CENTER
+    }
+    val cropMetrics = cropPaint.fontMetrics
+    val cropGap = 2.dp.toPx()
+    val cropHeight = cropMetrics.descent - cropMetrics.ascent + if (maxDim >= 5) 2.5.dp.toPx() else 4.dp.toPx()
     drawIntoCanvas { canvas ->
         for (zone in layout.zones) {
             val selected = zone.index == selectedZone
             val name = terrainZoneName(zone.index, layout.cols)
+            val cropText = cropLabels.getOrNull(zone.index)?.takeIf { it.isNotBlank() }?.let { label -> if (label.length > 14) label.take(13) + "…" else label }
             val x = zone.anchor.x
-            val y = zone.anchor.y
+            val shift = if (cropText != null) (cropHeight + cropGap) / 2 else 0f
+            val y = zone.anchor.y - shift
             val halfWidth = label.measureText(name) / 2 + padding
             label.color = if (selected) highlight.toArgb() else Color(0xE41A2E21).toArgb()
             canvas.nativeCanvas.drawRoundRect(x - halfWidth, y - height / 2, x + halfWidth, y + height / 2,
                 padding, padding, label)
             label.color = if (selected) Color(0xFF182B20).toArgb() else Color.White.toArgb()
             canvas.nativeCanvas.drawText(name, x, y - (metrics.ascent + metrics.descent) / 2, label)
+            if (cropText != null) {
+                val cropY = y + height / 2 + cropGap + cropHeight / 2
+                val cropHalf = cropPaint.measureText(cropText) / 2 + padding * 0.8f
+                cropPaint.color = Color(0xD90E1F15).toArgb()
+                canvas.nativeCanvas.drawRoundRect(x - cropHalf, cropY - cropHeight / 2, x + cropHalf, cropY + cropHeight / 2,
+                    padding * 0.8f, padding * 0.8f, cropPaint)
+                cropPaint.color = Color.White.toArgb()
+                canvas.nativeCanvas.drawText(cropText, x, cropY - (cropMetrics.ascent + cropMetrics.descent) / 2, cropPaint)
+            }
         }
     }
 }
@@ -372,7 +400,10 @@ internal fun FieldTerrainView(
     expanded: Boolean = false,
     gridRows: Int = 3,
     gridCols: Int = gridRows,
-    onGridSizeChange: ((Int, Int) -> Unit)? = null
+    onGridSizeChange: ((Int, Int) -> Unit)? = null,
+    cropColors: List<Color?> = emptyList(),
+    cropLabels: List<String?> = emptyList(),
+    cropLegend: List<Pair<String, Color>> = emptyList()
 ) {
     val colors = FarmColors
     val shape = RoundedCornerShape(19.dp)
@@ -380,6 +411,9 @@ internal fun FieldTerrainView(
     val bitmap = photo.bitmap
     val image = remember(bitmap) { bitmap.asImageBitmap() }
     val visibleValues = if (overlay) values else emptyList()
+    val visibleCropColors = if (overlay) cropColors else emptyList()
+    val visibleCropLabels = if (overlay) cropLabels else emptyList()
+    val visibleLegend = if (overlay) cropLegend else emptyList()
     val safeRows = gridRows.coerceIn(2, 6)
     val safeCols = gridCols.coerceIn(2, 6)
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
@@ -411,7 +445,7 @@ internal fun FieldTerrainView(
                 drawIntoCanvas { canvas ->
                     canvas.nativeCanvas.projectBitmap(bitmap, scene.photo)
                 }
-                drawSurvey(scene.survey, visibleValues, selectedZone)
+                drawSurvey(scene.survey, visibleValues, selectedZone, visibleCropColors, visibleCropLabels)
             }
             val uriHandler = LocalUriHandler.current
             Text(
@@ -453,7 +487,18 @@ internal fun FieldTerrainView(
                         Text("100%", fontSize = 8.sp, color = Color.White)
                     }
                 }
-                if (values.isEmpty() || values.any { it == null }) {
+                if (visibleLegend.isNotEmpty()) {
+                    visibleLegend.take(6).forEach { (name, color) ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+                            Text(name, fontSize = 8.sp, color = Color.White, maxLines = 1)
+                        }
+                    }
+                    if (visibleLegend.size > 6) Text("+${visibleLegend.size - 6} loại khác", fontSize = 8.sp, color = Color.White)
+                    if (visibleCropColors.isNotEmpty() && visibleCropColors.any { it == null }) {
+                        Text("Không màu · Chưa gán", fontSize = 8.sp, color = Color.White)
+                    }
+                } else if (values.isEmpty() || values.any { it == null }) {
                     Text("Không màu · Chưa đo", fontSize = 8.sp, color = Color.White)
                 }
             }

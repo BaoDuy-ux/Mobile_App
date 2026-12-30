@@ -105,13 +105,17 @@ class FarmOperationsRepository(
         note: String,
         performedAt: Long = clock.nowEpochMs(),
         photoUri: String? = null,
-        irrigationMinutes: Int? = null
+        irrigationMinutes: Int? = null,
+        isolationDays: Int? = null
     ): Outcome<ActivityEntity> {
         if (title.isBlank()) {
             return Outcome.Rejected(listOf("Tiêu đề công việc không được để trống"))
         }
         if (irrigationMinutes != null && (type != "WATER" || irrigationMinutes !in 1..1440)) {
             return Outcome.Rejected(listOf("Thời lượng tưới phải từ 1 đến 1.440 phút."))
+        }
+        IsolationPolicy.validationError(type, isolationDays)?.let { message ->
+            return Outcome.Rejected(listOf(message))
         }
         val now = clock.nowEpochMs()
         val entity = ActivityEntity(
@@ -123,7 +127,8 @@ class FarmOperationsRepository(
             note = note.trim(),
             photoUri = photoUri?.trim()?.ifBlank { null },
             createdAt = now,
-            irrigationMinutes = irrigationMinutes
+            irrigationMinutes = irrigationMinutes,
+            isolationDays = isolationDays
         )
         activityDao.insert(entity)
         return Outcome.Ok(entity)
@@ -204,6 +209,14 @@ class FarmOperationsRepository(
                 ?: return@withTransaction Outcome.Rejected(listOf("Không tìm thấy thửa đất của vụ trồng."))
             if (plot.farmId != farmId) {
                 return@withTransaction Outcome.Rejected(listOf("Vụ trồng không thuộc nông trại hiện tại."))
+            }
+            activityDao.latestSprayWithIsolation(plantingId, harvestedAt)?.let { spray ->
+                val isolation = spray.isolationDays
+                if (isolation != null) {
+                    IsolationPolicy.harvestBlockMessage(spray.performedAt, isolation, harvestedAt)?.let { message ->
+                        return@withTransaction Outcome.Rejected(listOf(message))
+                    }
+                }
             }
             val resolvedCropId = if (planting.cropId == cropId) cropId else planting.cropId
             if (planting.status == "PLANNED") {

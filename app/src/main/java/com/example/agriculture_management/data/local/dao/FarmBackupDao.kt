@@ -87,6 +87,12 @@ interface FarmBackupDao {
     @Upsert
     suspend fun saveFieldSurveys(rows: List<FieldSurveyEntity>)
 
+    @Query("SELECT t.* FROM plot_crop_zones t JOIN plots f ON f.id=t.plotId WHERE f.farmId = :farmId ORDER BY t.plotId")
+    suspend fun plotCropZones(farmId: String): List<PlotCropZoneEntity>
+
+    @Upsert
+    suspend fun savePlotCropZones(rows: List<PlotCropZoneEntity>)
+
     // Reject foreign primary keys before any upsert, including indirect children.
     @Query("""
         SELECT 'plots' AS sourceTable, t.id AS rowId FROM plots t WHERE t.farmId != :farmId
@@ -114,6 +120,8 @@ interface FarmBackupDao {
         SELECT 'reminders' AS sourceTable, t.id AS rowId FROM reminders t WHERE t.farmId != :farmId
         UNION ALL
         SELECT 'field_surveys' AS sourceTable, t.id AS rowId FROM field_surveys t JOIN plots f ON f.id=t.plotId WHERE f.farmId != :farmId
+        UNION ALL
+        SELECT 'plot_crop_zones' AS sourceTable, t.plotId AS rowId FROM plot_crop_zones t JOIN plots f ON f.id=t.plotId WHERE f.farmId != :farmId
     """)
     suspend fun foreignKeys(farmId: String): List<FarmRowKey>
 }

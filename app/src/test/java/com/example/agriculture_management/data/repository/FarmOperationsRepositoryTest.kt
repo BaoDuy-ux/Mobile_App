@@ -666,7 +666,7 @@ class FarmOperationsRepositoryTest {
 
         val backupJson = opsRepository.exportFullBackupJson()
         val parsed = JSONObject(backupJson)
-        assertEquals(10, parsed.getInt("schemaVersion"))
+        assertEquals(11, parsed.getInt("schemaVersion"))
 
         val context = ApplicationProvider.getApplicationContext<Context>()
         val freshDb = Room.inMemoryDatabaseBuilder(context, FarmDatabase::class.java)
@@ -733,7 +733,7 @@ class FarmOperationsRepositoryTest {
             seedDb.close()
 
             val migratedDb = Room.databaseBuilder(context, FarmDatabase::class.java, dbName)
-                .addMigrations(FarmDatabase.MIGRATION_9_10)
+                .addMigrations(FarmDatabase.MIGRATION_9_10, FarmDatabase.MIGRATION_10_11)
                 .allowMainThreadQueries()
                 .build()
             try {
@@ -745,6 +745,156 @@ class FarmOperationsRepositoryTest {
                 assertEquals(4, migrated.gridRows)
                 assertEquals(4, migrated.gridCols)
                 assertEquals(16, migrated.scores().size)
+            } finally {
+                migratedDb.close()
+            }
+        } finally {
+            context.deleteDatabase(dbName)
+        }
+    }
+
+    @Test
+    fun sprayIsolationBlocksEarlyHarvestUntilSafeDay() = runTest {
+        val zone = java.time.ZoneId.systemDefault()
+        fun at(day: java.time.LocalDate, hour: Int) =
+            day.atTime(hour, 0).atZone(zone).toInstant().toEpochMilli()
+        val sprayDay = java.time.LocalDate.of(2026, 10, 10)
+        assertTrue(opsRepository.recordCareActivity(plantingId, "SPRAY", "Phun thuốc trừ sâu", "Rầy nâu", performedAt = at(sprayDay, 8), isolationDays = 7).isOk())
+        assertEquals(7, opsRepository.observeActivities(farmId).first().first { it.type == "SPRAY" }.isolationDays)
+
+        assertTrue(opsRepository.recordCareActivity(plantingId, "SPRAY", "Phun", "", isolationDays = 0).isRejected())
+        assertTrue(opsRepository.recordCareActivity(plantingId, "SPRAY", "Phun", "", isolationDays = 91).isRejected())
+        assertTrue(opsRepository.recordCareActivity(plantingId, "WATER", "Tưới", "", isolationDays = 5).isRejected())
+
+        val blocked = opsRepository.recordHarvest(farmId, plantingId, cropId, 5, "Thu sớm", harvestedAt = at(sprayDay.plusDays(6), 17))
+        assertTrue(blocked is Outcome.Rejected)
+        val message = (blocked as Outcome.Rejected).reasons.first()
+        assertTrue(message.contains("cách ly") && message.contains("còn 1 ngày"))
+        assertTrue(opsRepository.observeHarvests(farmId).first().isEmpty())
+
+        assertTrue(opsRepository.recordHarvest(farmId, plantingId, cropId, 5, "Đúng hạn", harvestedAt = at(sprayDay.plusDays(7), 6)).isOk())
+        assertEquals(1, opsRepository.observeHarvests(farmId).first().size)
+
+        // Backups keep the isolation days and legacy payloads without the key still verify.
+        fun sprayEntry(root: JSONObject): JSONObject {
+            val activities = root.getJSONArray("activities")
+            return (0 until activities.length()).map { activities.getJSONObject(it) }.first { it.getString("type") == "SPRAY" }
+        }
+        val backupJson = opsRepository.exportFullBackupJson()
+        assertEquals(7, sprayEntry(JSONObject(backupJson)).getInt("isolationDays"))
+        val legacy = JSONObject(opsRepository.exportFarmBackup(farmId))
+        legacy.remove("plot_crop_zones")
+        sprayEntry(legacy).remove("isolationDays")
+        legacy.put("schemaVersion", 10)
+        legacy.put("checksum", FarmBackupManager.computeTablesChecksum(legacy))
+        val legacyDb = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), FarmDatabase::class.java)
+            .allowMainThreadQueries().build()
+        try {
+            LandPlotRepository(legacyDb, fakeClock).ensureDefaultFarm()
+            val freshOps = FarmOperationsRepository(legacyDb, fakeClock)
+            assertTrue(freshOps.restoreFarmBackup(legacy.toString(), farmId).isOk())
+            assertNull(freshOps.observeActivities(farmId).first().first { it.type == "SPRAY" }.isolationDays)
+        } finally {
+            legacyDb.close()
+        }
+        val freshDb = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), FarmDatabase::class.java)
+            .allowMainThreadQueries().build()
+        try {
+            val freshOps = FarmOperationsRepository(freshDb, fakeClock)
+            assertTrue(freshOps.restoreFromBackupJson(backupJson).isOk())
+            assertEquals(7, freshOps.observeActivities(farmId).first().first { it.type == "SPRAY" }.isolationDays)
+        } finally {
+            freshDb.close()
+        }
+    }
+
+    @Test
+    fun cropZonesValidateScopeAndRoundTripThroughBackup() = runTest {
+        val otherCrop = plantingRepository.observeCrops(farmId).first().first { it.id != cropId }
+        val zones = PlotCropZoneRepository(database, fakeClock)
+        val cells = List(9) { index -> when {
+            index in 0..2 -> cropId
+            index in 3..5 -> otherCrop.id
+            else -> null
+        } }
+        assertTrue(zones.save(farmId, plotId, 3, 3, cells) is Outcome.Ok)
+        assertEquals(cells, zones.observe(farmId).first().single().cropIds())
+
+        assertTrue(zones.save(farmId, plotId, 7, 3, List(21) { null }) is Outcome.Rejected)
+        assertTrue(zones.save(farmId, plotId, 3, 3, List(8) { null }) is Outcome.Rejected)
+        assertTrue(zones.save(farmId, plotId, 3, 3, List(9) { "missing-crop" }) is Outcome.Rejected)
+        assertTrue(zones.save(farmId, "missing-plot", 3, 3, List(9) { null }) is Outcome.Rejected)
+        assertEquals(cells, zones.observe(farmId).first().single().cropIds())
+
+        val scopedJson = opsRepository.exportFarmBackup(farmId)
+        val fullJson = opsRepository.exportFullBackupJson()
+        val freshDb = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), FarmDatabase::class.java)
+            .allowMainThreadQueries().build()
+        try {
+            assertTrue(FarmOperationsRepository(freshDb, fakeClock).restoreFromBackupJson(fullJson).isOk())
+            assertEquals(cells, PlotCropZoneRepository(freshDb, fakeClock).observe(farmId).first().single().cropIds())
+        } finally {
+            freshDb.close()
+        }
+        val otherDb = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), FarmDatabase::class.java)
+            .allowMainThreadQueries().build()
+        try {
+            createOtherFarm(otherDb)
+            assertTrue(FarmOperationsRepository(otherDb, fakeClock).restoreFarmBackup(scopedJson, "other").isOk())
+            val otherZone = PlotCropZoneRepository(otherDb, fakeClock).observe("other").first().single()
+            val names = otherZone.cropIds().map { id -> id?.let { otherDb.cropDao().findAnyById(it)?.name } }
+            assertEquals(listOf(cropName, cropName, cropName, otherCrop.name, otherCrop.name, otherCrop.name, null, null, null), names)
+        } finally {
+            otherDb.close()
+        }
+
+        assertTrue(zones.save(farmId, plotId, 3, 3, List(9) { null }) is Outcome.Ok)
+        assertTrue(zones.observe(farmId).first().isEmpty())
+    }
+
+    @Test
+    fun migration10To11AddsIsolationColumnAndCropZonesTable() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_10_11_test_${System.nanoTime()}.db"
+        val dbFile = context.getDatabasePath(dbName)
+        dbFile.parentFile?.mkdirs()
+        try {
+            val seedDb = Room.databaseBuilder(context, FarmDatabase::class.java, dbName)
+                .allowMainThreadQueries()
+                .build()
+            seedDb.openHelper.writableDatabase.use { sql ->
+                sql.execSQL("INSERT OR REPLACE INTO app_users VALUES ('u1','a@b.com','An','','','ACTIVE',1,1)")
+                sql.execSQL("INSERT OR REPLACE INTO farms VALUES ('f1','u1','Farm','','Asia/Bangkok',1,1)")
+                sql.execSQL("INSERT OR REPLACE INTO plots VALUES ('p1','f1','Plot 1',100,'','',NULL,0,1,1)")
+                sql.execSQL("INSERT OR REPLACE INTO crops VALUES ('c1','f1','Rau cải',NULL,NULL,'',NULL,0,1,1)")
+                sql.execSQL("INSERT OR REPLACE INTO plantings VALUES ('v1','p1','c1','Vụ 1',10000,'2026-10-01','2026-11-15',NULL,'ACTIVE',1,1)")
+                sql.execSQL("DROP TABLE plot_crop_zones")
+                sql.execSQL(
+                    "CREATE TABLE activities_v10 (id TEXT NOT NULL, plantingId TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL, " +
+                        "performedAt INTEGER NOT NULL, note TEXT NOT NULL, photoUri TEXT, createdAt INTEGER NOT NULL, irrigationMinutes INTEGER, " +
+                        "PRIMARY KEY(id), FOREIGN KEY(plantingId) REFERENCES plantings(id) ON UPDATE NO ACTION ON DELETE CASCADE)"
+                )
+                sql.execSQL("DROP TABLE activities")
+                sql.execSQL("ALTER TABLE activities_v10 RENAME TO activities")
+                sql.execSQL("CREATE INDEX IF NOT EXISTS index_activities_plantingId ON activities (plantingId)")
+                sql.execSQL("CREATE INDEX IF NOT EXISTS index_activities_performedAt ON activities (performedAt)")
+                sql.execSQL("INSERT INTO activities (id, plantingId, type, title, performedAt, note, createdAt) VALUES ('a1','v1','SPRAY','Phun',1000,'',1)")
+                sql.version = 10
+            }
+            seedDb.close()
+
+            val migratedDb = Room.databaseBuilder(context, FarmDatabase::class.java, dbName)
+                .addMigrations(FarmDatabase.MIGRATION_10_11)
+                .allowMainThreadQueries()
+                .build()
+            try {
+                assertNull(migratedDb.activityDao().observeActivities("f1").first().single { it.id == "a1" }.isolationDays)
+                migratedDb.plotCropZoneDao().upsert(
+                    com.example.agriculture_management.data.local.entity.PlotCropZoneEntity(
+                        "p1", 2, 2, com.example.agriculture_management.data.local.entity.PlotCropZoneEntity.encode(2, 2, listOf("c1", null, null, null)), 1L
+                    )
+                )
+                assertEquals(listOf("c1", null, null, null), migratedDb.plotCropZoneDao().find("p1")?.cropIds())
             } finally {
                 migratedDb.close()
             }

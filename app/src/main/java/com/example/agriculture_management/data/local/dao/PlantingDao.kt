@@ -5,8 +5,34 @@ import com.example.agriculture_management.data.local.entity.PlantingEntity
 import com.example.agriculture_management.domain.model.PlantingSummary
 import kotlinx.coroutines.flow.Flow
 
+data class PlantingOrigin(
+    val farm: String,
+    val plot: String,
+    val cropName: String,
+    val plantedOn: String,
+    val expectedHarvestOn: String,
+    val areaM2x100: Long,
+    val status: String,
+    val careCount: Int,
+    val harvestGrams: Long
+)
+
 @Dao
 interface PlantingDao {
+    @Query("""
+        SELECT f.name AS farm, p.name AS plot, c.name AS cropName,
+               v.plantedOn AS plantedOn, v.expectedHarvestOn AS expectedHarvestOn,
+               v.areaM2x100 AS areaM2x100, v.status AS status,
+               (SELECT COUNT(*) FROM activities a WHERE a.plantingId = v.id AND UPPER(a.type) != 'HARVEST') AS careCount,
+               (SELECT COALESCE(SUM(h.quantityGrams), 0) FROM harvests h WHERE h.plantingId = v.id) AS harvestGrams
+        FROM plantings v
+        JOIN plots p ON p.id = v.plotId
+        JOIN crops c ON c.id = v.cropId
+        JOIN farms f ON f.id = p.farmId
+        WHERE v.id = :plantingId AND p.farmId = :farmId
+    """)
+    suspend fun plantingOrigin(farmId: String, plantingId: String): PlantingOrigin?
+
     @Query("""
         SELECT v.id, v.plotId, v.cropId, c.name AS cropName, v.areaM2x100,
                v.plantedOn, v.expectedHarvestOn, v.status, v.endedOn
