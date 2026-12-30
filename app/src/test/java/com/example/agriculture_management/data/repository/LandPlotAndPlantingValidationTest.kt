@@ -99,6 +99,30 @@ class LandPlotAndPlantingValidationTest {
     }
 
     @Test
+    fun validatePlotInput_rejectsTinyAreasBelowMinimum() {
+        val one = LandPlotRepository.validatePlotInput(name = "Vườn A", areaM2 = 1)
+        val two = LandPlotRepository.validatePlotInput(name = "Vườn A", areaM2 = 2)
+        val three = LandPlotRepository.validatePlotInput(name = "Vườn A", areaM2 = 3)
+        assertEquals("Diện tích thửa đất phải tối thiểu 4 m²", one?.message)
+        assertEquals(one?.message, two?.message)
+        assertEquals(one?.message, three?.message)
+        assertNull(LandPlotRepository.validatePlotInput(name = "Vườn A", areaM2 = 4))
+    }
+
+    @Test
+    fun validateCoordinates_requiresBothValuesInValidRange() {
+        assertNull(LandPlotRepository.validateCoordinates(null, null))
+        assertNull(LandPlotRepository.validateCoordinates(11.9404, 108.4583))
+        assertNull(LandPlotRepository.validateCoordinates(-90.0, 180.0))
+        assertNotNull(LandPlotRepository.validateCoordinates(11.9404, null))
+        assertNotNull(LandPlotRepository.validateCoordinates(null, 108.4583))
+        assertNotNull(LandPlotRepository.validateCoordinates(90.1, 108.4583))
+        assertNotNull(LandPlotRepository.validateCoordinates(11.9404, -180.1))
+        assertNotNull(LandPlotRepository.validateCoordinates(Double.NaN, 108.4583))
+        assertNotNull(LandPlotRepository.validateCoordinates(11.9404, Double.POSITIVE_INFINITY))
+    }
+
+    @Test
     fun normalizeCreateStatus_acceptsActiveAndPlannedAndRejectsInvalid() {
         assertEquals("ACTIVE", PlantingRepository.normalizeCreateStatus("active"))
         assertEquals("PLANNED", PlantingRepository.normalizeCreateStatus(" PLANNED "))

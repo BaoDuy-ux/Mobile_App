@@ -38,8 +38,11 @@ import com.example.agriculture_management.data.local.dao.ActivityRecordRow
 import com.example.agriculture_management.data.local.dao.ReminderRow
 import com.example.agriculture_management.data.local.entity.FieldSurveyEntity
 import com.example.agriculture_management.data.local.entity.PlotCropZoneEntity
+import com.example.agriculture_management.data.repository.CropAreaShare
 import com.example.agriculture_management.data.repository.FarmRecordStatus
+import com.example.agriculture_management.data.repository.FarmZoningPolicy
 import com.example.agriculture_management.data.repository.IsolationPolicy
+import com.example.agriculture_management.data.repository.ZoneGrid
 import com.example.agriculture_management.domain.model.CropOption
 import com.example.agriculture_management.domain.model.PlantingSummary
 import com.example.agriculture_management.domain.model.SplitPlotPart
@@ -128,6 +131,7 @@ internal fun FieldMonitorScreen(
     var gridCols by remember(colsKey) {
         mutableIntStateOf(prefs.getInt(colsKey, prefs.getInt(legacyGridKey, 3)).coerceIn(2, 6))
     }
+    var gridNotice by rememberSaveable(land.id) { mutableStateOf("") }
     val camera = rememberTerrainCamera(land.id)
     var overlay by rememberSaveable(land.id) { mutableStateOf(true) }
     var menu by remember { mutableStateOf(false) }
@@ -233,13 +237,45 @@ internal fun FieldMonitorScreen(
         overlay = true
     }
     fun changeGridDims(nextRows: Int, nextCols: Int) {
-        val r = nextRows.coerceIn(2, 6)
-        val c = nextCols.coerceIn(2, 6)
+        val r = nextRows.coerceIn(FarmZoningPolicy.MIN_GRID_SIDE, FarmZoningPolicy.MAX_GRID_SIDE)
+        val c = nextCols.coerceIn(FarmZoningPolicy.MIN_GRID_SIDE, FarmZoningPolicy.MAX_GRID_SIDE)
+        val problem = FarmZoningPolicy.gridError(land.area.toLong(), r, c)
+        if (problem != null) {
+            gridNotice = problem
+            return
+        }
+        gridNotice = ""
         gridRows = r
         gridCols = c
         selectedVisit = null
         selectedZone = -1
         prefs.edit().putInt(rowsKey, r).putInt(colsKey, c).apply()
+    }
+    fun autoZone() {
+        val save = saveCropZones ?: return
+        val grid = FarmZoningPolicy.autoGrid(land.area.toLong())
+        if (grid == null) {
+            gridNotice = "Thửa ${number(land.area)} m² quá nhỏ để tự phân vùng: cần tối thiểu ${FarmZoningPolicy.MIN_ZONE_AREA_M2 * 4} m² cho lưới 2×2 (mỗi khu từ ${FarmZoningPolicy.MIN_ZONE_AREA_M2} m²)."
+            return
+        }
+        val shares = plantings
+            .filter { it.status == "ACTIVE" || it.status == "PLANNED" }
+            .map { CropAreaShare(it.cropId, it.areaM2x100) }
+        val cells = FarmZoningPolicy.planCells(land.area.toLong(), grid.rows, grid.cols, shares)
+        scope.launch {
+            when (val outcome = save(grid.rows, grid.cols, cells)) {
+                is Outcome.Ok -> {
+                    moistureLayer = false
+                    cropLayer = true
+                    overlay = true
+                    selectedVisit = null
+                    changeGridDims(grid.rows, grid.cols)
+                    selectedZone = -1
+                    gridNotice = "Đã tự phân vùng ${grid.rows}×${grid.cols} khu (≈ ${decimalText(land.area.toLong() * 100 / grid.cells, 1)} m²/khu)."
+                }
+                is Outcome.Rejected -> gridNotice = outcome.reasons.firstOrNull() ?: "Không tự phân vùng được."
+            }
+        }
     }
     fun openSurveyDialog(cropId: String? = selectedCropId) {
         surveyInitialCropId = cropId
@@ -268,7 +304,7 @@ internal fun FieldMonitorScreen(
                 IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Tùy chọn thửa đất") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Quản lý thửa và mùa vụ") }, onClick = { menu = false; manage() })
-                    if (onSplitPlot != null && land.area >= 2) {
+                    if (onSplitPlot != null && land.area >= FarmZoningPolicy.minSplitSourceAreaM2()) {
                         DropdownMenuItem(text = { Text("Chia nhỏ thửa đất") }, onClick = { menu = false; splitDialog = true })
                     }
                     DropdownMenuItem(text = { Text("Đổi ảnh trên cao") }, onClick = { menu = false; editPhoto() })
@@ -328,6 +364,10 @@ internal fun FieldMonitorScreen(
                 Modifier.widthIn(min = 96.dp)
             )
         }
+        val gridHint = gridNotice.ifBlank { FarmZoningPolicy.gridError(land.area.toLong(), gridRows, gridCols).orEmpty() }
+        if (gridHint.isNotBlank()) {
+            Text(gridHint, fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
+        }
         if (!moistureLayer && !cropLayer && cropChoices.isNotEmpty()) {
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -382,6 +422,28 @@ internal fun FieldMonitorScreen(
                         }
                         if (saveCropZones != null && cropChoices.isNotEmpty()) {
                             TextButton(onClick = { dialog = "zones" }) { Text(if (assignedZones > 0) "Sửa gán cây" else "Gán cây cho khu") }
+                        }
+                    }
+                    if (saveCropZones != null) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = ::autoZone,
+                                enabled = !saving,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(15.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("Tự phân vùng", fontSize = 12.sp)
+                            }
+                            Text(
+                                "Tự chia khu đều theo diện tích thửa và gán cây theo từng vụ trồng.",
+                                fontSize = 10.sp, color = colors.muted, modifier = Modifier.weight(1f)
+                            )
                         }
                     }
                     if (zoneGridMismatch && zoneEntity != null) {
@@ -601,7 +663,7 @@ internal fun FieldMonitorScreen(
             }
         }
     }
-    if (boundsDialog) SurveyBoundsDialog(photo, bounds, initialRows = gridRows, initialCols = gridCols, onDismiss = { boundsDialog = false }, onSave = ::saveBounds)
+    if (boundsDialog) SurveyBoundsDialog(photo, bounds, initialRows = gridRows, initialCols = gridCols, plotAreaM2 = land.area.toLong(), onDismiss = { boundsDialog = false }, onSave = ::saveBounds)
     if (splitDialog && onSplitPlot != null) {
         val occupiedArea = plantings.filter { it.status == "ACTIVE" || it.status == "PLANNED" }.sumOf { it.areaM2x100 }
         SplitPlotDialog(
@@ -657,6 +719,7 @@ internal fun FieldMonitorScreen(
             initialCropId = surveyInitialCropId,
             initialRows = gridRows,
             initialCols = gridCols,
+            plotAreaM2 = land.area.toLong(),
             startInMoisture = moistureLayer,
             dismiss = { dialog = "" },
             save = saveSurvey,
@@ -673,6 +736,7 @@ internal fun FieldMonitorScreen(
             CropZoneDialog(
                 rows = gridRows,
                 cols = gridCols,
+                plotAreaM2 = land.area.toLong(),
                 cropChoices = cropChoices,
                 cropColorById = cropColorById,
                 initialCells = zoneCells,
@@ -699,6 +763,7 @@ internal fun FieldMonitorScreen(
 private fun CropZoneDialog(
     rows: Int,
     cols: Int,
+    plotAreaM2: Long,
     cropChoices: List<Pair<String, String>>,
     cropColorById: Map<String, Color>,
     initialCells: List<String?>,
@@ -708,6 +773,7 @@ private fun CropZoneDialog(
     val colors = FarmColors
     val scope = rememberCoroutineScope()
     val zoneCount = rows * cols
+    val gridProblem = FarmZoningPolicy.gridError(plotAreaM2, rows, cols)
     val palette = listOf(
         Color(0xFF2E7D32), Color(0xFFF9A825), Color(0xFF1565C0), Color(0xFF6A1B9A),
         Color(0xFFC62828), Color(0xFF00838F), Color(0xFF6D4C41), Color(0xFF558B2F)
@@ -777,11 +843,16 @@ private fun CropZoneDialog(
                     }
                 }
                 Text("${cells.count { it != null }}/$zoneCount khu đã gán cây", fontSize = 11.sp, color = colors.muted)
+                Text(
+                    "Mỗi khu ≈ ${decimalText(plotAreaM2 * 100 / zoneCount, 1)} m² (tối thiểu ${FarmZoningPolicy.MIN_ZONE_AREA_M2} m²/khu).",
+                    fontSize = 11.sp, color = colors.muted
+                )
+                if (gridProblem != null) Text(gridProblem, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                 if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
             }
         },
         confirmButton = {
-            TextButton(enabled = !saving, onClick = {
+            TextButton(enabled = !saving && gridProblem == null, onClick = {
                 saving = true
                 scope.launch {
                     try {
@@ -889,6 +960,7 @@ private fun SurveyDialog(
     initialCropId: String?,
     initialRows: Int,
     initialCols: Int,
+    plotAreaM2: Long,
     startInMoisture: Boolean,
     dismiss: () -> Unit,
     save: suspend (List<Int?>, List<Double?>, String, Long?, String?, Int, Int) -> Outcome<Unit>,
@@ -898,10 +970,14 @@ private fun SurveyDialog(
     val colors = FarmColors
     val defaultCropId = initialCropId?.takeIf { id -> cropChoices.any { it.first == id } }
         ?: if (!startInMoisture) cropChoices.firstOrNull()?.first else null
+    val fallbackGrid = FarmZoningPolicy.autoGrid(plotAreaM2) ?: ZoneGrid(2, 2)
+    val startGrid = if (FarmZoningPolicy.gridError(plotAreaM2, initialRows, initialCols) == null) {
+        ZoneGrid(initialRows.coerceIn(2, 6), initialCols.coerceIn(2, 6))
+    } else fallbackGrid
     var moistureMode by rememberSaveable { mutableStateOf(startInMoisture) }
     var chosenCropId by rememberSaveable { mutableStateOf(defaultCropId) }
-    var gridRows by rememberSaveable { mutableIntStateOf(initialRows.coerceIn(2, 6)) }
-    var gridCols by rememberSaveable { mutableIntStateOf(initialCols.coerceIn(2, 6)) }
+    var gridRows by rememberSaveable { mutableIntStateOf(startGrid.rows) }
+    var gridCols by rememberSaveable { mutableIntStateOf(startGrid.cols) }
     val zoneCount = gridRows * gridCols
     var scoresDraft by rememberSaveable { mutableStateOf(List(zoneCount) { "" }) }
     var moistureDraft by rememberSaveable { mutableStateOf(List(zoneCount) { "" }) }
@@ -911,15 +987,21 @@ private fun SurveyDialog(
     var error by rememberSaveable { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
 
-    fun resizeDraft(nextRows: Int, nextCols: Int) {
-        val r = nextRows.coerceIn(2, 6)
-        val c = nextCols.coerceIn(2, 6)
+    fun resizeDraft(nextRows: Int, nextCols: Int): Boolean {
+        val r = nextRows.coerceIn(FarmZoningPolicy.MIN_GRID_SIDE, FarmZoningPolicy.MAX_GRID_SIDE)
+        val c = nextCols.coerceIn(FarmZoningPolicy.MIN_GRID_SIDE, FarmZoningPolicy.MAX_GRID_SIDE)
+        val problem = FarmZoningPolicy.gridError(plotAreaM2, r, c)
+        if (problem != null) {
+            error = problem
+            return false
+        }
         val nextCount = r * c
         scoresDraft = List(nextCount) { i -> scoresDraft.getOrElse(i) { "" } }
         moistureDraft = List(nextCount) { i -> moistureDraft.getOrElse(i) { "" } }
         gridRows = r
         gridCols = c
         error = ""
+        return true
     }
 
     val previous = remember(surveys, chosenCropId, moistureMode) {
@@ -970,7 +1052,12 @@ private fun SurveyDialog(
                                 Icon(Icons.Outlined.Remove, "Giảm hàng", Modifier.size(14.dp))
                             }
                             Text("$gridRows", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            IconButton(onClick = { resizeDraft(gridRows + 1, gridCols) }, enabled = gridRows < 6, modifier = Modifier.size(28.dp)) {
+                            IconButton(
+                                onClick = { resizeDraft(gridRows + 1, gridCols) },
+                                enabled = gridRows < FarmZoningPolicy.MAX_GRID_SIDE &&
+                                    FarmZoningPolicy.gridError(plotAreaM2, gridRows + 1, gridCols) == null,
+                                modifier = Modifier.size(28.dp)
+                            ) {
                                 Icon(Icons.Outlined.Add, "Tăng hàng", Modifier.size(14.dp))
                             }
                         }
@@ -986,7 +1073,12 @@ private fun SurveyDialog(
                                 Icon(Icons.Outlined.Remove, "Giảm cột", Modifier.size(14.dp))
                             }
                             Text("$gridCols", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            IconButton(onClick = { resizeDraft(gridRows, gridCols + 1) }, enabled = gridCols < 6, modifier = Modifier.size(28.dp)) {
+                            IconButton(
+                                onClick = { resizeDraft(gridRows, gridCols + 1) },
+                                enabled = gridCols < FarmZoningPolicy.MAX_GRID_SIDE &&
+                                    FarmZoningPolicy.gridError(plotAreaM2, gridRows, gridCols + 1) == null,
+                                modifier = Modifier.size(28.dp)
+                            ) {
                                 Icon(Icons.Outlined.Add, "Tăng cột", Modifier.size(14.dp))
                             }
                         }
@@ -996,6 +1088,11 @@ private fun SurveyDialog(
                     if (moistureMode) "Nhập phần trăm độ ẩm đã đo ở từng vùng ($zoneCount ô). Ví dụ 26,7."
                     else "Chấm sức khỏe cây từ 0–100 cho từng khu ($zoneCount ô) hoặc chấm nhanh toàn bộ.",
                     fontSize = 12.sp
+                )
+                Text(
+                    "Mỗi khu tối thiểu ${FarmZoningPolicy.MIN_ZONE_AREA_M2} m² — thửa ${number(plotAreaM2.toInt())} m² tối đa ${FarmZoningPolicy.maxZones(plotAreaM2)} khu (≈ ${decimalText(plotAreaM2 * 100 / zoneCount, 1)} m²/khu).",
+                    fontSize = 10.sp,
+                    color = colors.muted
                 )
                 Row(
                     Modifier.fillMaxWidth(),
@@ -1028,9 +1125,10 @@ private fun SurveyDialog(
                 if (previous != null) TextButton(onClick = {
                     val pr = previous.normalizedRows()
                     val pc = previous.normalizedCols()
-                    resizeDraft(pr, pc)
-                    if (moistureMode) moistureDraft = List(pr * pc) { previous.moisture().getOrNull(it)?.toString().orEmpty() }
-                    else scoresDraft = List(pr * pc) { previous.scores().getOrNull(it)?.toString().orEmpty() }
+                    if (resizeDraft(pr, pc)) {
+                        if (moistureMode) moistureDraft = List(pr * pc) { previous.moisture().getOrNull(it)?.toString().orEmpty() }
+                        else scoresDraft = List(pr * pc) { previous.scores().getOrNull(it)?.toString().orEmpty() }
+                    }
                 }) { Text("Dùng số liệu lần trước (${previous.normalizedRows()}×${previous.normalizedCols()})") }
                 Column(
                     Modifier.fillMaxWidth().then(if (gridCols >= 4) Modifier.horizontalScroll(rememberScrollState()) else Modifier),

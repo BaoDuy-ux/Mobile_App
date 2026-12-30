@@ -410,7 +410,9 @@ fun GreenFarmApp(store: FarmState? = null) {
                                     areaM2 = updated.area.toLong(),
                                     location = updated.location,
                                     note = updated.note,
-                                    photoUri = updated.photo.ifBlank { null }
+                                    photoUri = updated.photo.ifBlank { null },
+                                    latitude = updated.latitude,
+                                    longitude = updated.longitude
                                 ) { created ->
                                     selectedLand = created.id
                                     editing = false
@@ -424,7 +426,9 @@ fun GreenFarmApp(store: FarmState? = null) {
                                         areaM2 = updated.area.toLong(),
                                         location = updated.location,
                                         note = updated.note,
-                                        photoUri = updated.photo.ifBlank { null }
+                                        photoUri = updated.photo.ifBlank { null },
+                                        latitude = updated.latitude,
+                                        longitude = updated.longitude
                                     )
                                 ) {
                                     selectedLand = updated.id
@@ -605,7 +609,9 @@ private fun LandPlot.toLand(plantings: List<PlantingSummary>): Land = Land(
     crop = plantings.map { it.cropName }.distinct().joinToString(", "),
     cropAreas = plantings.groupBy { it.cropName }.mapValues { (_, rows) ->
         ((rows.sumOf { it.areaM2x100 } + 99) / 100).toInt()
-    }
+    },
+    latitude = latitude,
+    longitude = longitude
 )
 
 internal val Screen.showsFarmBottomNav: Boolean

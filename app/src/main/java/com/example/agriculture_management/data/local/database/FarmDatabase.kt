@@ -38,7 +38,7 @@ import com.example.agriculture_management.data.local.dao.PlotCropZoneDao
         FieldSurveyEntity::class,
         PlotCropZoneEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = true
 )
 abstract class FarmDatabase : RoomDatabase() {
@@ -57,6 +57,24 @@ abstract class FarmDatabase : RoomDatabase() {
     abstract fun plotCropZoneDao(): PlotCropZoneDao
 
     companion object {
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val columns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(plots)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) columns += cursor.getString(nameIndex)
+                    }
+                }
+                if ("latitude" !in columns) {
+                    db.execSQL("ALTER TABLE plots ADD COLUMN latitude REAL")
+                }
+                if ("longitude" !in columns) {
+                    db.execSQL("ALTER TABLE plots ADD COLUMN longitude REAL")
+                }
+            }
+        }
+
         val MIGRATION_10_11 = object : Migration(10, 11) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 val columns = mutableSetOf<String>()

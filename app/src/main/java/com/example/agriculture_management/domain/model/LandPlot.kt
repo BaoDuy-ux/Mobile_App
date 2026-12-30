@@ -10,7 +10,9 @@ data class LandPlot(
     val photoUri: String?,
     val archived: Boolean,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val latitude: Double? = null,
+    val longitude: Double? = null
 )
 
 data class SplitPlotPart(

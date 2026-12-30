@@ -1,11 +1,15 @@
 package com.example.agriculture_management.ui
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.Thunderstorm
 import androidx.compose.material.icons.outlined.WbSunny
@@ -21,6 +25,7 @@ import androidx.compose.ui.unit.sp
 import com.example.agriculture_management.data.repository.FarmWeather
 import com.example.agriculture_management.data.repository.OpenMeteoWeather
 import com.example.agriculture_management.data.repository.WeatherPlace
+import com.example.agriculture_management.platform.location.DeviceLocation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -42,6 +47,45 @@ internal fun FarmWeatherCard(farmId: String) {
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }
     var showPlaces by rememberSaveable { mutableStateOf(false) }
+    var locating by remember { mutableStateOf(false) }
+    var locationMessage by remember { mutableStateOf("") }
+    val locationScope = rememberCoroutineScope()
+
+    fun usePlace(result: WeatherPlace) {
+        if (place != result) {
+            weather = null
+            prefs.edit().putString(placeKey, result.toJson().toString()).remove(weatherKey).apply()
+            place = result
+        }
+        showPlaces = false
+    }
+    fun fetchCurrentLocation() {
+        if (locating) return
+        locating = true
+        locationMessage = ""
+        locationScope.launch {
+            try {
+                val point = DeviceLocation.current(context)
+                if (point == null) {
+                    locationMessage = "Không lấy được vị trí hiện tại. Hãy bật GPS cho thiết bị rồi thử lại."
+                } else {
+                    val address = DeviceLocation.reverseGeocode(context, point)
+                    val label = address?.take(60)?.takeIf { it.isNotBlank() } ?: "Vị trí hiện tại"
+                    usePlace(WeatherPlace(label, point.latitude, point.longitude))
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                locationMessage = "Không lấy được vị trí hiện tại. Hãy bật GPS cho thiết bị rồi thử lại."
+            } finally {
+                locating = false
+            }
+        }
+    }
+    val locationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (DeviceLocation.hasPermission(context)) fetchCurrentLocation()
+        else locationMessage = "Cần quyền truy cập vị trí để dùng vị trí hiện tại."
+    }
 
     LaunchedEffect(place, refresh) {
         val selected = place ?: return@LaunchedEffect
@@ -118,6 +162,23 @@ internal fun FarmWeatherCard(farmId: String) {
             title = { Text("Khu vực thời tiết") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            if (DeviceLocation.hasPermission(context)) fetchCurrentLocation()
+                            else locationPermission.launch(
+                                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+                            )
+                        },
+                        enabled = !locating,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Outlined.MyLocation, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (locating) "Đang lấy vị trí..." else "Dùng vị trí hiện tại", fontSize = 13.sp)
+                    }
+                    if (locationMessage.isNotBlank()) {
+                        Text(locationMessage, fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
+                    }
                     OutlinedTextField(
                         value = query, onValueChange = { query = it.take(100) }, singleLine = true,
                         label = { Text("Tỉnh hoặc thành phố") }, modifier = Modifier.fillMaxWidth()
@@ -126,14 +187,7 @@ internal fun FarmWeatherCard(farmId: String) {
                     if (message.isNotBlank()) Text(message, fontSize = 12.sp)
                     Column(Modifier.heightIn(max = 230.dp).verticalScroll(rememberScrollState())) {
                         results.forEach { result ->
-                            Row(Modifier.fillMaxWidth().clickable {
-                                if (place != result) {
-                                    weather = null
-                                    prefs.edit().putString(placeKey, result.toJson().toString()).remove(weatherKey).apply()
-                                    place = result
-                                }
-                                showPlaces = false
-                            }.padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.fillMaxWidth().clickable { usePlace(result) }.padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Outlined.Place, null, Modifier.size(17.dp), tint = colors.accent)
                                 Text(result.name, Modifier.padding(start = 7.dp))
                             }

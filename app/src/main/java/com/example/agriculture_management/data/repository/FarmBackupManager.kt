@@ -84,6 +84,9 @@ class FarmBackupManager(
                     put("areaM2", p.areaM2); put("location", p.location); put("note", p.note)
                     put("photoUri", p.photoUri); put("archived", p.archived)
                     put("createdAt", p.createdAt); put("updatedAt", p.updatedAt)
+                    if (p.latitude != null && p.longitude != null) {
+                        put("latitude", p.latitude); put("longitude", p.longitude)
+                    }
                 })
             }
         })
@@ -444,7 +447,9 @@ class FarmBackupManager(
                     photoUri = o.optString("photoUri").takeIf { it.isNotEmpty() && !o.isNull("photoUri") },
                     archived = o.optBoolean("archived", false),
                     createdAt = o.optLong("createdAt", now),
-                    updatedAt = o.optLong("updatedAt", now)
+                    updatedAt = o.optLong("updatedAt", now),
+                    latitude = optionalDouble(o, "latitude"),
+                    longitude = optionalDouble(o, "longitude")
                 )
             },
             crops = parseArray("crops") { o ->
@@ -613,7 +618,7 @@ class FarmBackupManager(
     }
 
     companion object {
-        const val SUPPORTED_SCHEMA_VERSION = 11
+        const val SUPPORTED_SCHEMA_VERSION = 12
         const val CHECKSUM_ALGORITHM = "SHA-256"
         private val LEGACY_OPTIONAL_TABLES = listOf("field_surveys", "supply_moves", "plot_crop_zones")
 
@@ -633,6 +638,9 @@ class FarmBackupManager(
             "reminders",
             "field_surveys", "supply_moves", "plot_crop_zones"
         )
+
+        private fun optionalDouble(o: JSONObject, key: String): Double? =
+            if (o.has(key) && !o.isNull(key)) o.optDouble(key).takeIf { it.isFinite() } else null
 
         fun computeTablesChecksum(root: JSONObject): String {
             val digest = MessageDigest.getInstance(CHECKSUM_ALGORITHM)

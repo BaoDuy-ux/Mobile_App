@@ -24,7 +24,7 @@ class PlotCropZoneRepository(
         cells: List<String?>
     ): Outcome<PlotCropZoneEntity> {
         if (rows !in SUPPORTED_GRID_RANGE || cols !in SUPPORTED_GRID_RANGE) {
-            return Outcome.Rejected(listOf("Lưới gán cây phải từ 2×2 đến 6×6 ô."))
+            return Outcome.Rejected(listOf("Lưới gán cây phải từ ${FarmZoningPolicy.MIN_GRID_SIDE}×${FarmZoningPolicy.MIN_GRID_SIDE} đến ${FarmZoningPolicy.MAX_GRID_SIDE}×${FarmZoningPolicy.MAX_GRID_SIDE} ô."))
         }
         if (cells.size != rows * cols) {
             return Outcome.Rejected(listOf("Số ô gán cây không khớp lưới ${rows}×${cols}."))
@@ -34,6 +34,9 @@ class PlotCropZoneRepository(
             val plot = database.plotDao().findAnyById(plotId)
             if (plot == null || plot.farmId != farmId) {
                 return@withTransaction Outcome.Rejected(listOf("Thửa đất không còn khả dụng."))
+            }
+            FarmZoningPolicy.gridError(plot.areaM2, rows, cols)?.let { problem ->
+                return@withTransaction Outcome.Rejected(listOf(problem))
             }
             for (cropId in normalized.filterNotNull().distinct()) {
                 val crop = database.cropDao().findAnyById(cropId)
@@ -59,6 +62,6 @@ class PlotCropZoneRepository(
     }
 
     companion object {
-        val SUPPORTED_GRID_RANGE = 2..6
+        val SUPPORTED_GRID_RANGE = FarmZoningPolicy.SUPPORTED_GRID_RANGE
     }
 }

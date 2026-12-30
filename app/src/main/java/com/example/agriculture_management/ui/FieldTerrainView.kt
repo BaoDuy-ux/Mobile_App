@@ -43,6 +43,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.agriculture_management.R
+import com.example.agriculture_management.data.repository.FarmZoningPolicy
+import com.example.agriculture_management.data.repository.ZoneGrid
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -564,18 +566,33 @@ internal fun SurveyBoundsDialog(
     initial: SurveyBounds,
     initialRows: Int = 3,
     initialCols: Int = 3,
+    plotAreaM2: Long = 0L,
     onDismiss: () -> Unit,
     onSave: (SurveyBounds, Int, Int) -> Unit
 ) {
     val colors = FarmColors
+    fun gridProblem(nextRows: Int, nextCols: Int): String? =
+        if (plotAreaM2 > 0L) FarmZoningPolicy.gridError(plotAreaM2, nextRows, nextCols) else null
+    val startGrid = if (gridProblem(initialRows, initialCols) == null) {
+        ZoneGrid(initialRows.coerceIn(2, 6), initialCols.coerceIn(2, 6))
+    } else {
+        (if (plotAreaM2 > 0L) FarmZoningPolicy.autoGrid(plotAreaM2) else null) ?: ZoneGrid(2, 2)
+    }
     var bounds by remember { mutableStateOf(initial) }
-    var rows by remember { mutableIntStateOf(initialRows.coerceIn(2, 6)) }
-    var cols by remember { mutableIntStateOf(initialCols.coerceIn(2, 6)) }
+    var rows by remember { mutableIntStateOf(startGrid.rows) }
+    var cols by remember { mutableIntStateOf(startGrid.cols) }
     val latestBounds by rememberUpdatedState(bounds)
     val image = remember(photo.bitmap) { photo.bitmap.asImageBitmap() }
 
     @Composable
-    fun GridStepper(label: String, value: Int, onChange: (Int) -> Unit, modifier: Modifier) {
+    fun GridStepper(
+        label: String,
+        value: Int,
+        onChange: (Int) -> Unit,
+        modifier: Modifier,
+        canDecrease: Boolean = value > FarmZoningPolicy.MIN_GRID_SIDE,
+        canIncrease: Boolean = value < FarmZoningPolicy.MAX_GRID_SIDE
+    ) {
         Row(
             modifier.clip(RoundedCornerShape(10.dp)).background(colors.soft).padding(horizontal = 6.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -583,12 +600,20 @@ internal fun SurveyBoundsDialog(
         ) {
             Text(label, fontSize = 11.sp, color = colors.muted)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { onChange((value - 1).coerceIn(2, 6)) }, enabled = value > 2, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Outlined.Remove, "Giảm $label", Modifier.size(16.dp), tint = if (value > 2) colors.accent else colors.muted)
+                IconButton(
+                    onClick = { onChange((value - 1).coerceIn(FarmZoningPolicy.MIN_GRID_SIDE, FarmZoningPolicy.MAX_GRID_SIDE)) },
+                    enabled = canDecrease,
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(Icons.Outlined.Remove, "Giảm $label", Modifier.size(16.dp), tint = if (canDecrease) colors.accent else colors.muted)
                 }
                 Text("$value", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = colors.text)
-                IconButton(onClick = { onChange((value + 1).coerceIn(2, 6)) }, enabled = value < 6, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Outlined.Add, "Tăng $label", Modifier.size(16.dp), tint = if (value < 6) colors.accent else colors.muted)
+                IconButton(
+                    onClick = { onChange((value + 1).coerceIn(FarmZoningPolicy.MIN_GRID_SIDE, FarmZoningPolicy.MAX_GRID_SIDE)) },
+                    enabled = canIncrease,
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(Icons.Outlined.Add, "Tăng $label", Modifier.size(16.dp), tint = if (canIncrease) colors.accent else colors.muted)
                 }
             }
         }
@@ -684,9 +709,28 @@ internal fun SurveyBoundsDialog(
                     }
                 }
                 Text("Số ô khảo sát: ${rows}×${cols} (${rows * cols} ô)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
+                val currentProblem = gridProblem(rows, cols)
+                if (plotAreaM2 > 0L) {
+                    Text(
+                        "Mỗi khu tối thiểu ${FarmZoningPolicy.MIN_ZONE_AREA_M2} m² — thửa $plotAreaM2 m² tối đa ${FarmZoningPolicy.maxZones(plotAreaM2)} khu (≈ ${decimalText(plotAreaM2 * 100 / (rows * cols), 1)} m²/khu).",
+                        fontSize = 10.sp,
+                        color = if (currentProblem != null) MaterialTheme.colorScheme.error else colors.muted
+                    )
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GridStepper("Hàng", rows, { rows = it }, Modifier.weight(1f))
-                    GridStepper("Cột", cols, { cols = it }, Modifier.weight(1f))
+                    GridStepper(
+                        "Hàng", rows, { rows = it }, Modifier.weight(1f),
+                        canDecrease = rows > FarmZoningPolicy.MIN_GRID_SIDE,
+                        canIncrease = rows < FarmZoningPolicy.MAX_GRID_SIDE && gridProblem(rows + 1, cols) == null
+                    )
+                    GridStepper(
+                        "Cột", cols, { cols = it }, Modifier.weight(1f),
+                        canDecrease = cols > FarmZoningPolicy.MIN_GRID_SIDE,
+                        canIncrease = cols < FarmZoningPolicy.MAX_GRID_SIDE && gridProblem(rows, cols + 1) == null
+                    )
+                }
+                if (currentProblem != null) {
+                    Text(currentProblem, fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("Chiều rộng khung: ${(bounds.width * 100).roundToInt()}%", fontSize = 11.sp, color = colors.muted)
@@ -702,12 +746,23 @@ internal fun SurveyBoundsDialog(
                         valueRange = SurveyBounds.MIN_SPAN..1f
                     )
                 }
-                TextButton(onClick = { bounds = SurveyBounds.Default; rows = 3; cols = 3 }) {
+                TextButton(onClick = {
+                    bounds = SurveyBounds.Default
+                    val preferred = if (gridProblem(3, 3) == null) {
+                        ZoneGrid(3, 3)
+                    } else {
+                        (if (plotAreaM2 > 0L) FarmZoningPolicy.autoGrid(plotAreaM2) else null) ?: ZoneGrid(2, 2)
+                    }
+                    rows = preferred.rows
+                    cols = preferred.cols
+                }) {
                     Text("Về mặc định (3×3)")
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(bounds, rows, cols) }) { Text("Lưu vùng") } },
+        confirmButton = {
+            TextButton(enabled = gridProblem(rows, cols) == null, onClick = { onSave(bounds, rows, cols) }) { Text("Lưu vùng") }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Hủy") } }
     )
 }

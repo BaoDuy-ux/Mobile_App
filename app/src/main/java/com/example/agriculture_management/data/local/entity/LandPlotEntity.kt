@@ -28,5 +28,7 @@ data class LandPlotEntity(
     val photoUri: String? = null,
     val archived: Boolean = false,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val latitude: Double? = null,
+    val longitude: Double? = null
 )
