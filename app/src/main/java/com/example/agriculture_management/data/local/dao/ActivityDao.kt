@@ -71,7 +71,8 @@ interface ActivityDao {
     @Query(
         """
         UPDATE activities
-        SET type = :type, title = :title, note = :note, performedAt = :performedAt
+        SET type = :type, title = :title, note = :note, performedAt = :performedAt,
+            irrigationMinutes = :irrigationMinutes, isolationDays = :isolationDays
         WHERE id = :activityId
         """
     )
@@ -80,7 +81,9 @@ interface ActivityDao {
         type: String,
         title: String,
         note: String,
-        performedAt: Long
+        performedAt: Long,
+        irrigationMinutes: Int?,
+        isolationDays: Int?
     )
 
     @Query("DELETE FROM activities WHERE id = :activityId")

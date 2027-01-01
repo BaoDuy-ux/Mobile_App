@@ -293,6 +293,8 @@ class FarmBackupManager(
             Outcome.Ok(Unit)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: org.json.JSONException) {
+            Outcome.Rejected(listOf("Tệp sao lưu không hợp lệ: tệp không đúng định dạng JSON."))
         } catch (e: Exception) {
             Outcome.Rejected(listOf("Tệp sao lưu không hợp lệ: ${e.message ?: "Lỗi định dạng JSON"}"))
         }

@@ -111,7 +111,7 @@ fun SettingsScreen(
                             message("Đã bật thông báo nhắc việc định kỳ")
                         } else {
                             ReminderNotificationWorker.cancelPeriodicChecks(context.applicationContext)
-                            message("Đã tắt thông báo nhắc việc")
+                            message("Đã tắt thông báo nhắc việc định kỳ")
                         }
                     }
                 )
@@ -283,6 +283,8 @@ fun BackupScreen(
                         if (label == null) message("Không thể lưu bản sao lưu cục bộ")
                         else {
                             lastSaved = label
+                            state.backupDate = today()
+                            state.savePreferences()
                             message("Đã tạo bản sao lưu trên thiết bị")
                         }
                     }
@@ -352,12 +354,12 @@ fun ProfileScreen(
     farmName: String = "",
     farmAddress: String = "",
     cloudSyncState: CloudSyncState? = null,
-    onUpdateProfile: (displayName: String, email: String, phone: String, onDone: () -> Unit) -> Unit = { name, email, _, done ->
+    onUpdateProfile: (displayName: String, email: String, phone: String, onDone: () -> Unit, onError: (String) -> Unit) -> Unit = { name, email, _, done, _ ->
         operationsViewModel?.updateProfile(name, email)
         done()
     },
-    onUpdateFarm: (name: String, address: String, onDone: () -> Unit) -> Unit = { _, _, done -> done() },
-    onChangePassword: (currentPassword: String, newPassword: String, onDone: () -> Unit) -> Unit = { _, _, done -> done() },
+    onUpdateFarm: (name: String, address: String, onDone: () -> Unit, onError: (String) -> Unit) -> Unit = { _, _, done, _ -> done() },
+    onChangePassword: (currentPassword: String, newPassword: String, onDone: () -> Unit, onError: (String) -> Unit) -> Unit = { _, _, done, _ -> done() },
     onNavigate: ((Screen) -> Unit)? = null,
     logout: () -> Unit
 ) {
@@ -465,13 +467,11 @@ fun ProfileScreen(
                     when {
                         cleanName.isBlank() -> err = "Họ và tên không được để trống."
                         cleanEmail.isBlank() || !cleanEmail.contains("@") -> err = "Email không hợp lệ."
-                        else -> {
+                        else -> onUpdateProfile(cleanName, cleanEmail, editPhone.trim(), {
                             state.name = cleanName
                             state.savePreferences()
-                            onUpdateProfile(cleanName, cleanEmail, editPhone.trim()) {
-                                editProfile = false
-                            }
-                        }
+                            editProfile = false
+                        }, { err = it })
                     }
                 }) { Text("Lưu") }
             },
@@ -497,9 +497,7 @@ fun ProfileScreen(
                     if (cleanName.isBlank()) {
                         err = "Tên nông trại không được để trống."
                     } else {
-                        onUpdateFarm(cleanName, editFarmAddress.trim()) {
-                            editFarm = false
-                        }
+                        onUpdateFarm(cleanName, editFarmAddress.trim(), { editFarm = false }, { err = it })
                     }
                 }) { Text("Lưu") }
             },
@@ -549,9 +547,7 @@ fun ProfileScreen(
                     when {
                         newPass.length < 6 -> err = "Mật khẩu mới phải từ 6 ký tự."
                         newPass != confirmPass -> err = "Mật khẩu xác nhận không khớp."
-                        else -> onChangePassword(currentPass, newPass) {
-                            showChangePassword = false
-                        }
+                        else -> onChangePassword(currentPass, newPass, { showChangePassword = false }, { err = it })
                     }
                 }) { Text("Cập nhật") }
             },
