@@ -17,6 +17,7 @@ import com.example.agriculture_management.data.local.dao.FinanceDao
 import com.example.agriculture_management.data.local.dao.ReminderDao
 import com.example.agriculture_management.data.local.dao.ReportDao
 import com.example.agriculture_management.data.local.dao.FieldSurveyDao
+import com.example.agriculture_management.data.local.dao.PlotCropZoneDao
 
 @Database(
     entities = [
@@ -34,9 +35,10 @@ import com.example.agriculture_management.data.local.dao.FieldSurveyDao
         ExpenseEntity::class,
         ReminderEntity::class,
         SupplyMove::class,
-        FieldSurveyEntity::class
+        FieldSurveyEntity::class,
+        PlotCropZoneEntity::class
     ],
-    version = 10,
+    version = 12,
     exportSchema = true
 )
 abstract class FarmDatabase : RoomDatabase() {
@@ -52,8 +54,54 @@ abstract class FarmDatabase : RoomDatabase() {
     abstract fun reminderDao(): ReminderDao
     abstract fun reportDao(): ReportDao
     abstract fun fieldSurveyDao(): FieldSurveyDao
+    abstract fun plotCropZoneDao(): PlotCropZoneDao
 
     companion object {
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val columns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(plots)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) columns += cursor.getString(nameIndex)
+                    }
+                }
+                if ("latitude" !in columns) {
+                    db.execSQL("ALTER TABLE plots ADD COLUMN latitude REAL")
+                }
+                if ("longitude" !in columns) {
+                    db.execSQL("ALTER TABLE plots ADD COLUMN longitude REAL")
+                }
+            }
+        }
+
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val columns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(activities)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) columns += cursor.getString(nameIndex)
+                    }
+                }
+                if ("isolationDays" !in columns) {
+                    db.execSQL("ALTER TABLE activities ADD COLUMN isolationDays INTEGER")
+                }
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS plot_crop_zones (
+                      plotId TEXT NOT NULL PRIMARY KEY,
+                      gridRows INTEGER NOT NULL,
+                      gridCols INTEGER NOT NULL,
+                      cells TEXT NOT NULL,
+                      updatedAt INTEGER NOT NULL,
+                      FOREIGN KEY(plotId) REFERENCES plots(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         val MIGRATION_8_9 = object : Migration(8, 9) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE field_surveys ADD COLUMN cropId TEXT")

@@ -37,6 +37,7 @@ import com.example.agriculture_management.data.local.database.FarmDatabaseProvid
 import com.example.agriculture_management.data.repository.AuthRepository
 import com.example.agriculture_management.data.repository.LandPlotRepository
 import com.example.agriculture_management.data.repository.PlantingRepository
+import com.example.agriculture_management.data.repository.PlotCropZoneRepository
 import com.example.agriculture_management.data.repository.SharedPrefsAuthSessionStore
 import com.example.agriculture_management.core.Outcome
 import kotlinx.coroutines.Dispatchers
@@ -114,6 +115,11 @@ fun GreenFarmApp(store: FarmState? = null) {
         val flow = remember(surveyRepository, activeFarmId) { surveyRepository.observe(activeFarmId) }
         flow.collectAsState(initial = emptyList()).value
     }
+    val plotCropZoneRepository = remember(database) { PlotCropZoneRepository(database) }
+    val cropZones = key(activeFarmId) {
+        val flow = remember(plotCropZoneRepository, activeFarmId) { plotCropZoneRepository.observe(activeFarmId) }
+        flow.collectAsState(initial = emptyList()).value
+    }
     val roomLogs = remember(opsState.activities, opsState.harvests, opsState.sales, opsState.expenses) {
         buildRoomLogs(opsState)
     }
@@ -180,7 +186,8 @@ fun GreenFarmApp(store: FarmState? = null) {
         opsState.sales,
         opsState.expenses,
         opsState.reminders,
-        surveys
+        surveys,
+        cropZones
     ) {
         val currentUser = authState.user ?: return@LaunchedEffect
         val currentFarm = authState.farm ?: return@LaunchedEffect
@@ -327,6 +334,16 @@ fun GreenFarmApp(store: FarmState? = null) {
                                 postpone = { operationsViewModel.postponeTask(it) { message("Đã dời lịch tưới thêm 1 giờ") } },
                                 plantings = all,
                                 crops = plotState.crops,
+                                farmId = activeFarmId,
+                                cropZones = cropZones.filter { it.plotId == land.id },
+                                saveCropZones = { rows, cols, cells ->
+                                    plotCropZoneRepository.save(activeFarmId, land.id, rows, cols, cells).let { outcome ->
+                                        when (outcome) {
+                                            is Outcome.Ok -> Outcome.Ok(Unit)
+                                            is Outcome.Rejected -> outcome
+                                        }
+                                    }
+                                },
                                 onSplitPlot = { parts ->
                                     plotViewModel.splitPlot(land.id, parts) {
                                         message("Đã chia thành ${parts.size} thửa đất nhỏ")
@@ -393,7 +410,9 @@ fun GreenFarmApp(store: FarmState? = null) {
                                     areaM2 = updated.area.toLong(),
                                     location = updated.location,
                                     note = updated.note,
-                                    photoUri = updated.photo.ifBlank { null }
+                                    photoUri = updated.photo.ifBlank { null },
+                                    latitude = updated.latitude,
+                                    longitude = updated.longitude
                                 ) { created ->
                                     selectedLand = created.id
                                     editing = false
@@ -407,7 +426,9 @@ fun GreenFarmApp(store: FarmState? = null) {
                                         areaM2 = updated.area.toLong(),
                                         location = updated.location,
                                         note = updated.note,
-                                        photoUri = updated.photo.ifBlank { null }
+                                        photoUri = updated.photo.ifBlank { null },
+                                        latitude = updated.latitude,
+                                        longitude = updated.longitude
                                     )
                                 ) {
                                     selectedLand = updated.id
@@ -475,7 +496,7 @@ fun GreenFarmApp(store: FarmState? = null) {
                                 go(target)
                             }
                         ) { recordKind = it; go(Screen.Record) }
-                        Screen.Logs -> LogsScreen(state, ::back, operationsViewModel) { go(Screen.QuickAction) }
+                        Screen.Logs -> LogsScreen(state, ::back, operationsViewModel, farmId = activeFarmId) { go(Screen.QuickAction) }
                         Screen.Report -> ReportScreen(operationsViewModel, activeFarmId) { go(Screen.Logs) }
                         Screen.FarmWork -> FarmWorkScreen(
                             tasks = opsState.reminders,
@@ -588,7 +609,9 @@ private fun LandPlot.toLand(plantings: List<PlantingSummary>): Land = Land(
     crop = plantings.map { it.cropName }.distinct().joinToString(", "),
     cropAreas = plantings.groupBy { it.cropName }.mapValues { (_, rows) ->
         ((rows.sumOf { it.areaM2x100 } + 99) / 100).toInt()
-    }
+    },
+    latitude = latitude,
+    longitude = longitude
 )
 
 internal val Screen.showsFarmBottomNav: Boolean

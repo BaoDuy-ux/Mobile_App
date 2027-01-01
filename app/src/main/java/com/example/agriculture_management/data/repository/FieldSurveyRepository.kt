@@ -46,6 +46,9 @@ class FieldSurveyRepository(
             if (plot == null || plot.farmId != farmId) {
                 return@withTransaction Outcome.Rejected(listOf("Thửa đất không còn khả dụng."))
             }
+            FarmZoningPolicy.gridError(plot.areaM2, gridRows, gridCols)?.let { problem ->
+                return@withTransaction Outcome.Rejected(listOf(problem))
+            }
             if (cleanCropId != null) {
                 val crop = database.cropDao().findAnyById(cleanCropId)
                 if (crop == null || crop.farmId != farmId) {
@@ -72,6 +75,6 @@ class FieldSurveyRepository(
     }
 
     companion object {
-        val SUPPORTED_GRID_RANGE = 2..6
+        val SUPPORTED_GRID_RANGE = FarmZoningPolicy.SUPPORTED_GRID_RANGE
     }
 }

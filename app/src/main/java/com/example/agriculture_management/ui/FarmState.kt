@@ -14,7 +14,8 @@ import java.util.Locale
 
 data class Land(val id: String, val name: String, val area: Int, val location: String = "",
     val note: String = "", val crop: String = "", val planted: String = "25/08/2026", val harvest: String = "15/10/2026",
-    val photo: String = "", val cropAreas: Map<String, Int> = emptyMap())
+    val photo: String = "", val cropAreas: Map<String, Int> = emptyMap(),
+    val latitude: Double? = null, val longitude: Double? = null)
 data class FarmLog(
     val title: String,
     val detail: String,
@@ -28,7 +29,8 @@ data class FarmLog(
     val activityNote: String = "",
     val activityPerformedAt: Long = 0L,
     val canEditCare: Boolean = false,
-    val photoUri: String? = null
+    val photoUri: String? = null,
+    val lotId: String = ""
 )
 data class Product(val name: String, val quantity: Int)
 data class Reminder(val title: String, val land: String, val date: String, val done: Boolean = false)

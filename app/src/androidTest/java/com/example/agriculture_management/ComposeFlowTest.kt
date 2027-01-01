@@ -43,7 +43,7 @@ class ComposeFlowTest {
         var result: Land?=null
         compose.setContent { FarmTheme { AddLandScreen(null,{},{ result=it }) } }
         compose.onNodeWithText("Lưu").performScrollTo().performClick()
-        compose.onNodeWithText("Nhập tên thửa đất và diện tích lớn hơn 0.").assertExists()
+        compose.onNodeWithText("Nhập tên thửa đất và diện tích tối thiểu 4 m².").assertExists()
         compose.onNodeWithText("Ví dụ: Vườn sau nhà").performScrollTo().performTextInput("Vườn mới")
         compose.onNodeWithText("Nhập diện tích").performScrollTo().performTextInput("450")
         compose.onNodeWithText("Lưu").performScrollTo().performClick()

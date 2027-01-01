@@ -10,6 +10,7 @@ import com.example.agriculture_management.data.local.entity.FarmEntity
 import com.example.agriculture_management.data.local.entity.HarvestEntity
 import com.example.agriculture_management.data.local.entity.LandPlotEntity
 import com.example.agriculture_management.data.local.entity.PlantingEntity
+import com.example.agriculture_management.data.local.entity.PlotCropZoneEntity
 import com.example.agriculture_management.data.local.entity.ReminderEntity
 import com.example.agriculture_management.data.local.entity.SaleEntity
 import com.example.agriculture_management.data.local.entity.SaleItemEntity
@@ -83,6 +84,9 @@ class FarmBackupManager(
                     put("areaM2", p.areaM2); put("location", p.location); put("note", p.note)
                     put("photoUri", p.photoUri); put("archived", p.archived)
                     put("createdAt", p.createdAt); put("updatedAt", p.updatedAt)
+                    if (p.latitude != null && p.longitude != null) {
+                        put("latitude", p.latitude); put("longitude", p.longitude)
+                    }
                 })
             }
         })
@@ -114,6 +118,7 @@ class FarmBackupManager(
                     put("title", a.title); put("performedAt", a.performedAt)
                     put("note", a.note); put("photoUri", a.photoUri); put("createdAt", a.createdAt)
                     put("irrigationMinutes", a.irrigationMinutes)
+                    put("isolationDays", a.isolationDays)
                 })
             }
         })
@@ -203,6 +208,17 @@ class FarmBackupManager(
                 })
             }
         })
+        root.put("plot_crop_zones", JSONArray().apply {
+            for (z in if (farmId == null) database.plotCropZoneDao().listAll() else scoped.plotCropZones(farmId)) {
+                put(JSONObject().apply {
+                    put("plotId", z.plotId)
+                    put("gridRows", z.normalizedRows())
+                    put("gridCols", z.normalizedCols())
+                    put("cells", z.cells)
+                    put("updatedAt", z.updatedAt)
+                })
+            }
+        })
         root.put("checksumAlgorithm", CHECKSUM_ALGORITHM)
         root.put("checksum", computeTablesChecksum(root))
 
@@ -272,6 +288,7 @@ class FarmBackupManager(
                 parsed.expenses.forEach { financeDao.insertExpense(it) }
                 parsed.reminders.forEach { reminderDao.insert(it) }
                 parsed.fieldSurveys.forEach { database.fieldSurveyDao().upsert(it) }
+                parsed.cropZones.forEach { database.plotCropZoneDao().upsert(it) }
             }
             Outcome.Ok(Unit)
         } catch (e: CancellationException) {
@@ -311,6 +328,7 @@ class FarmBackupManager(
         checkIds("expenses", data.expenses.map { it.id })
         checkIds("reminders", data.reminders.map { it.id })
         checkIds("field_surveys", data.fieldSurveys.map { it.id })
+        checkIds("plot_crop_zones", data.cropZones.map { it.plotId })
 
         val plots = data.plots.map { it.id }.toSet()
         val crops = data.crops.map { it.id }.toSet()
@@ -334,7 +352,8 @@ class FarmBackupManager(
                 (it.saleItemId == null || items[it.saleItemId]?.lotId == it.lotId) } &&
             data.expenses.all { it.farmId == source && (it.plantingId == null || it.plantingId in plantings) } &&
             data.reminders.all { it.farmId == source && (it.plantingId == null || it.plantingId in plantings) } &&
-            data.fieldSurveys.all { it.plotId in plots }
+            data.fieldSurveys.all { it.plotId in plots } &&
+            data.cropZones.all { zone -> zone.plotId in plots && zone.cropIds().all { it == null || it in crops } }
         ) { "Tệp thiếu dữ liệu liên kết hoặc chứa dữ liệu của nhiều nông trại." }
 
         // A new installation seeds its own crop IDs. Reuse matching local crops.
@@ -361,6 +380,11 @@ class FarmBackupManager(
                 survey.copy(cropId = survey.cropId?.let { cid -> cropIds[cid] ?: cid })
             }
         )
+        scoped.savePlotCropZones(
+            data.cropZones.map { zone ->
+                zone.copy(cells = zone.cropIds().joinToString(",") { cid -> cid?.let { cropIds[it] ?: it }.orEmpty() })
+            }
+        )
     }
 
     private data class ParsedBackup(
@@ -378,7 +402,8 @@ class FarmBackupManager(
         val stockMovements: List<StockMovementEntity>,
         val expenses: List<ExpenseEntity>,
         val reminders: List<ReminderEntity>,
-        val fieldSurveys: List<com.example.agriculture_management.data.local.entity.FieldSurveyEntity>
+        val fieldSurveys: List<com.example.agriculture_management.data.local.entity.FieldSurveyEntity>,
+        val cropZones: List<PlotCropZoneEntity>
     )
 
     private fun parseBackupPayload(root: JSONObject, now: Long): ParsedBackup {
@@ -422,7 +447,9 @@ class FarmBackupManager(
                     photoUri = o.optString("photoUri").takeIf { it.isNotEmpty() && !o.isNull("photoUri") },
                     archived = o.optBoolean("archived", false),
                     createdAt = o.optLong("createdAt", now),
-                    updatedAt = o.optLong("updatedAt", now)
+                    updatedAt = o.optLong("updatedAt", now),
+                    latitude = optionalDouble(o, "latitude"),
+                    longitude = optionalDouble(o, "longitude")
                 )
             },
             crops = parseArray("crops") { o ->
@@ -464,7 +491,8 @@ class FarmBackupManager(
                     note = o.optString("note", ""),
                     photoUri = o.optString("photoUri").takeIf { it.isNotEmpty() && !o.isNull("photoUri") },
                     createdAt = o.optLong("createdAt", now),
-                    irrigationMinutes = if (o.isNull("irrigationMinutes")) null else o.getInt("irrigationMinutes")
+                    irrigationMinutes = if (o.isNull("irrigationMinutes")) null else o.getInt("irrigationMinutes"),
+                    isolationDays = if (o.isNull("isolationDays")) null else o.optInt("isolationDays").takeIf { it in 1..90 }
                 )
             },
             harvests = parseArray("harvests") { o ->
@@ -574,13 +602,25 @@ class FarmBackupManager(
                     createdAt = o.optLong("createdAt", now),
                     updatedAt = o.optLong("updatedAt", now)
                 )
+            },
+            cropZones = parseArray("plot_crop_zones") { o ->
+                val rows = o.optInt("gridRows", 3).coerceIn(2, 6)
+                val cols = o.optInt("gridCols", 3).coerceIn(2, 6)
+                PlotCropZoneEntity(
+                    plotId = o.getString("plotId"),
+                    gridRows = rows,
+                    gridCols = cols,
+                    cells = PlotCropZoneEntity.encode(rows, cols, o.optString("cells", "").split(',')),
+                    updatedAt = o.optLong("updatedAt", now)
+                )
             }
         )
     }
 
     companion object {
-        const val SUPPORTED_SCHEMA_VERSION = 10
+        const val SUPPORTED_SCHEMA_VERSION = 12
         const val CHECKSUM_ALGORITHM = "SHA-256"
+        private val LEGACY_OPTIONAL_TABLES = listOf("field_surveys", "supply_moves", "plot_crop_zones")
 
         val TABLE_KEYS = listOf(
             "users",
@@ -596,14 +636,17 @@ class FarmBackupManager(
             "stock_movements",
             "expenses",
             "reminders",
-            "field_surveys", "supply_moves"
+            "field_surveys", "supply_moves", "plot_crop_zones"
         )
+
+        private fun optionalDouble(o: JSONObject, key: String): Double? =
+            if (o.has(key) && !o.isNull(key)) o.optDouble(key).takeIf { it.isFinite() } else null
 
         fun computeTablesChecksum(root: JSONObject): String {
             val digest = MessageDigest.getInstance(CHECKSUM_ALGORITHM)
             for (tableKey in TABLE_KEYS) {
-                // A backup created before schema 6 did not include this table in its digest.
-                if (tableKey in listOf("field_surveys", "supply_moves") && !root.has(tableKey)) continue
+                // Backups created before a table existed did not include that table in their digest.
+                if (tableKey in LEGACY_OPTIONAL_TABLES && !root.has(tableKey)) continue
                 val arr = root.optJSONArray(tableKey) ?: JSONArray()
                 digest.update(tableKey.toByteArray(Charsets.UTF_8))
                 digest.update('='.code.toByte())

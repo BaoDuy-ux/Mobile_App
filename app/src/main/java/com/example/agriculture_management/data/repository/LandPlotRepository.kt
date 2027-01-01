@@ -8,6 +8,7 @@ import com.example.agriculture_management.data.local.entity.UserEntity
 import com.example.agriculture_management.domain.model.LandPlot
 import com.example.agriculture_management.domain.model.SplitPlotPart
 import com.example.agriculture_management.platform.clock.AppClock
+import com.example.agriculture_management.platform.location.GeoPoint
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import androidx.room.withTransaction
@@ -52,9 +53,12 @@ class LandPlotRepository(
         areaM2: Long,
         location: String,
         note: String,
-        photoUri: String?
+        photoUri: String?,
+        latitude: Double? = null,
+        longitude: Double? = null
     ): Result<LandPlot> {
         validatePlotInput(name, areaM2)?.let { return Result.failure(it) }
+        validateCoordinates(latitude, longitude)?.let { return Result.failure(it) }
 
         val now = clock.nowEpochMs()
 
@@ -68,7 +72,9 @@ class LandPlotRepository(
             photoUri = photoUri,
             archived = false,
             createdAt = now,
-            updatedAt = now
+            updatedAt = now,
+            latitude = latitude,
+            longitude = longitude
         )
 
         dao.insert(plot.toEntity())
@@ -77,6 +83,7 @@ class LandPlotRepository(
 
     suspend fun updatePlot(plot: LandPlot): Result<Unit> {
         validatePlotInput(plot.name, plot.areaM2)?.let { return Result.failure(it) }
+        validateCoordinates(plot.latitude, plot.longitude)?.let { return Result.failure(it) }
         database.withTransaction {
             val current = requireNotNull(dao.findById(plot.id)) { "Thửa đất không tồn tại hoặc đã được ẩn." }
             require(current.farmId == plot.farmId) { "Không thể chuyển thửa đất sang nông trại khác." }
@@ -122,17 +129,23 @@ class LandPlotRepository(
         sourcePlotId: String,
         parts: List<SplitPlotPart>
     ): Result<List<LandPlot>> = try {
-        require(parts.size in 2..12) { "Cần chia thành từ 2 đến 12 thửa đất nhỏ." }
+        require(parts.size in 2..FarmZoningPolicy.MAX_SPLIT_PARTS) {
+            "Cần chia thành từ 2 đến ${FarmZoningPolicy.MAX_SPLIT_PARTS} thửa đất nhỏ."
+        }
         parts.forEachIndexed { index, part ->
             require(part.name.isNotBlank()) { "Tên thửa thứ ${index + 1} không được để trống." }
-            require(part.areaM2 > 0L) { "Diện tích thửa thứ ${index + 1} phải lớn hơn 0 m²." }
+            require(part.areaM2 >= FarmZoningPolicy.MIN_PLOT_AREA_M2) {
+                "Diện tích thửa thứ ${index + 1} phải tối thiểu ${FarmZoningPolicy.MIN_PLOT_AREA_M2} m²."
+            }
         }
         val result = database.withTransaction {
             val source = requireNotNull(dao.findById(sourcePlotId)) {
                 "Thửa đất không tồn tại hoặc đã được ẩn."
             }
             require(source.farmId == farmId) { "Thửa đất không thuộc nông trại hiện tại." }
-            require(source.areaM2 >= 2L) { "Diện tích thửa đất quá nhỏ để chia tiếp (tối thiểu 2 m²)." }
+            require(source.areaM2 >= FarmZoningPolicy.minSplitSourceAreaM2()) {
+                "Diện tích thửa đất quá nhỏ để chia tiếp (tối thiểu ${FarmZoningPolicy.minSplitSourceAreaM2()} m²)."
+            }
             val totalArea = parts.sumOf { it.areaM2 }
             require(totalArea == source.areaM2) {
                 "Tổng diện tích các thửa chia ($totalArea m²) phải bằng diện tích thửa gốc (${source.areaM2} m²)."
@@ -166,7 +179,9 @@ class LandPlotRepository(
                     photoUri = source.photoUri,
                     archived = false,
                     createdAt = now + index + 1L,
-                    updatedAt = now
+                    updatedAt = now,
+                    latitude = source.latitude,
+                    longitude = source.longitude
                 )
                 dao.insert(entity)
                 entity.toDomain()
@@ -187,8 +202,15 @@ class LandPlotRepository(
         internal fun validatePlotInput(name: String, areaM2: Long): IllegalArgumentException? = when {
             name.isBlank() -> IllegalArgumentException("Tên thửa đất không được rỗng")
             areaM2 <= 0 -> IllegalArgumentException("Diện tích phải lớn hơn 0")
+            areaM2 < FarmZoningPolicy.MIN_PLOT_AREA_M2 ->
+                IllegalArgumentException("Diện tích thửa đất phải tối thiểu ${FarmZoningPolicy.MIN_PLOT_AREA_M2} m²")
             else -> null
         }
+
+        internal fun validateCoordinates(latitude: Double?, longitude: Double?): IllegalArgumentException? =
+            if (latitude == null && longitude == null) null
+            else if (GeoPoint.isValid(latitude, longitude)) null
+            else IllegalArgumentException("Tọa độ vị trí không hợp lệ")
     }
 }
 
@@ -202,7 +224,9 @@ private fun LandPlotEntity.toDomain(): LandPlot = LandPlot(
     photoUri = photoUri,
     archived = archived,
     createdAt = createdAt,
-    updatedAt = updatedAt
+    updatedAt = updatedAt,
+    latitude = latitude,
+    longitude = longitude
 )
 
 private fun LandPlot.toEntity(): LandPlotEntity = LandPlotEntity(
@@ -215,5 +239,7 @@ private fun LandPlot.toEntity(): LandPlotEntity = LandPlotEntity(
     photoUri = photoUri,
     archived = archived,
     createdAt = createdAt,
-    updatedAt = updatedAt
+    updatedAt = updatedAt,
+    latitude = latitude,
+    longitude = longitude
 )

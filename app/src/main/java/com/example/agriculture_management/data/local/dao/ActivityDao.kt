@@ -19,7 +19,8 @@ data class ActivityRecordRow(
     val performedAt: Long,
     val note: String,
     val photoUri: String? = null,
-    val irrigationMinutes: Int? = null
+    val irrigationMinutes: Int? = null,
+    val isolationDays: Int? = null
 )
 
 @Dao
@@ -37,7 +38,8 @@ interface ActivityDao {
                a.performedAt AS performedAt,
                a.note AS note,
                a.photoUri AS photoUri,
-               a.irrigationMinutes AS irrigationMinutes
+               a.irrigationMinutes AS irrigationMinutes,
+               a.isolationDays AS isolationDays
         FROM activities a
         INNER JOIN plantings p ON p.id = a.plantingId
         INNER JOIN plots pl ON pl.id = p.plotId
@@ -47,6 +49,18 @@ interface ActivityDao {
         """
     )
     fun observeActivities(farmId: String): Flow<List<ActivityRecordRow>>
+
+    @Query(
+        """
+        SELECT * FROM activities
+        WHERE plantingId = :plantingId AND UPPER(type) = 'SPRAY'
+          AND isolationDays IS NOT NULL AND isolationDays > 0
+          AND performedAt <= :at
+        ORDER BY performedAt DESC
+        LIMIT 1
+        """
+    )
+    suspend fun latestSprayWithIsolation(plantingId: String, at: Long): ActivityEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(activity: ActivityEntity)

@@ -84,8 +84,17 @@ class LandPlotViewModel(
         }
     }
 
-    fun createPlot(name: String, areaM2: Long, location: String, note: String, photoUri: String?, onSaved: (LandPlot) -> Unit = {}) = save {
-        val plot = repository.createPlot(farmId, name, areaM2, location, note, photoUri).getOrThrow()
+    fun createPlot(
+        name: String,
+        areaM2: Long,
+        location: String,
+        note: String,
+        photoUri: String?,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        onSaved: (LandPlot) -> Unit = {}
+    ) = save {
+        val plot = repository.createPlot(farmId, name, areaM2, location, note, photoUri, latitude, longitude).getOrThrow()
         onSaved(plot)
     }
 

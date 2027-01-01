@@ -43,6 +43,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.agriculture_management.R
+import com.example.agriculture_management.data.repository.FarmZoningPolicy
+import com.example.agriculture_management.data.repository.ZoneGrid
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -255,7 +257,13 @@ private fun heatColor(value: Double): Color {
     return lerp(heatRamp[index], heatRamp[index + 1], ((value - index * 25) / 25).toFloat().coerceIn(0f, 1f))
 }
 
-private fun DrawScope.drawSurvey(layout: SurveyLayout, values: List<Double?>, selectedZone: Int = -1) {
+private fun DrawScope.drawSurvey(
+    layout: SurveyLayout,
+    values: List<Double?>,
+    selectedZone: Int = -1,
+    cropColors: List<Color?> = emptyList(),
+    cropLabels: List<String?> = emptyList()
+) {
     val outline = path(layout.outline)
     val shadow = Color(0xC2182B20)
     val line = Color(0xDFF7F9E7)
@@ -263,7 +271,9 @@ private fun DrawScope.drawSurvey(layout: SurveyLayout, values: List<Double?>, se
     clipPath(outline) {
         for (zone in layout.zones) {
             val value = values.getOrNull(zone.index)?.takeIf { it in 0.0..100.0 }
-            val fill = value?.let { heatColor(it).copy(alpha = .64f) } ?: Color.Transparent
+            val fill = value?.let { heatColor(it).copy(alpha = .64f) }
+                ?: cropColors.getOrNull(zone.index)?.copy(alpha = .58f)
+                ?: Color.Transparent
             drawPath(path(zone.face), fill)
         }
         for ((start, end) in layout.dividers) {
@@ -299,18 +309,38 @@ private fun DrawScope.drawSurvey(layout: SurveyLayout, values: List<Double?>, se
     val metrics = label.fontMetrics
     val padding = if (maxDim >= 5) 3.dp.toPx() else 5.dp.toPx()
     val height = metrics.descent - metrics.ascent + if (maxDim >= 5) 2.5.dp.toPx() else 4.dp.toPx()
+    val cropTextSize = label.textSize * 0.86f
+    val cropPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = cropTextSize
+        typeface = Typeface.DEFAULT_BOLD
+        textAlign = Paint.Align.CENTER
+    }
+    val cropMetrics = cropPaint.fontMetrics
+    val cropGap = 2.dp.toPx()
+    val cropHeight = cropMetrics.descent - cropMetrics.ascent + if (maxDim >= 5) 2.5.dp.toPx() else 4.dp.toPx()
     drawIntoCanvas { canvas ->
         for (zone in layout.zones) {
             val selected = zone.index == selectedZone
             val name = terrainZoneName(zone.index, layout.cols)
+            val cropText = cropLabels.getOrNull(zone.index)?.takeIf { it.isNotBlank() }?.let { label -> if (label.length > 14) label.take(13) + "…" else label }
             val x = zone.anchor.x
-            val y = zone.anchor.y
+            val shift = if (cropText != null) (cropHeight + cropGap) / 2 else 0f
+            val y = zone.anchor.y - shift
             val halfWidth = label.measureText(name) / 2 + padding
             label.color = if (selected) highlight.toArgb() else Color(0xE41A2E21).toArgb()
             canvas.nativeCanvas.drawRoundRect(x - halfWidth, y - height / 2, x + halfWidth, y + height / 2,
                 padding, padding, label)
             label.color = if (selected) Color(0xFF182B20).toArgb() else Color.White.toArgb()
             canvas.nativeCanvas.drawText(name, x, y - (metrics.ascent + metrics.descent) / 2, label)
+            if (cropText != null) {
+                val cropY = y + height / 2 + cropGap + cropHeight / 2
+                val cropHalf = cropPaint.measureText(cropText) / 2 + padding * 0.8f
+                cropPaint.color = Color(0xD90E1F15).toArgb()
+                canvas.nativeCanvas.drawRoundRect(x - cropHalf, cropY - cropHeight / 2, x + cropHalf, cropY + cropHeight / 2,
+                    padding * 0.8f, padding * 0.8f, cropPaint)
+                cropPaint.color = Color.White.toArgb()
+                canvas.nativeCanvas.drawText(cropText, x, cropY - (cropMetrics.ascent + cropMetrics.descent) / 2, cropPaint)
+            }
         }
     }
 }
@@ -372,7 +402,10 @@ internal fun FieldTerrainView(
     expanded: Boolean = false,
     gridRows: Int = 3,
     gridCols: Int = gridRows,
-    onGridSizeChange: ((Int, Int) -> Unit)? = null
+    onGridSizeChange: ((Int, Int) -> Unit)? = null,
+    cropColors: List<Color?> = emptyList(),
+    cropLabels: List<String?> = emptyList(),
+    cropLegend: List<Pair<String, Color>> = emptyList()
 ) {
     val colors = FarmColors
     val shape = RoundedCornerShape(19.dp)
@@ -380,6 +413,9 @@ internal fun FieldTerrainView(
     val bitmap = photo.bitmap
     val image = remember(bitmap) { bitmap.asImageBitmap() }
     val visibleValues = if (overlay) values else emptyList()
+    val visibleCropColors = if (overlay) cropColors else emptyList()
+    val visibleCropLabels = if (overlay) cropLabels else emptyList()
+    val visibleLegend = if (overlay) cropLegend else emptyList()
     val safeRows = gridRows.coerceIn(2, 6)
     val safeCols = gridCols.coerceIn(2, 6)
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
@@ -411,7 +447,7 @@ internal fun FieldTerrainView(
                 drawIntoCanvas { canvas ->
                     canvas.nativeCanvas.projectBitmap(bitmap, scene.photo)
                 }
-                drawSurvey(scene.survey, visibleValues, selectedZone)
+                drawSurvey(scene.survey, visibleValues, selectedZone, visibleCropColors, visibleCropLabels)
             }
             val uriHandler = LocalUriHandler.current
             Text(
@@ -453,7 +489,18 @@ internal fun FieldTerrainView(
                         Text("100%", fontSize = 8.sp, color = Color.White)
                     }
                 }
-                if (values.isEmpty() || values.any { it == null }) {
+                if (visibleLegend.isNotEmpty()) {
+                    visibleLegend.take(6).forEach { (name, color) ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+                            Text(name, fontSize = 8.sp, color = Color.White, maxLines = 1)
+                        }
+                    }
+                    if (visibleLegend.size > 6) Text("+${visibleLegend.size - 6} loại khác", fontSize = 8.sp, color = Color.White)
+                    if (visibleCropColors.isNotEmpty() && visibleCropColors.any { it == null }) {
+                        Text("Không màu · Chưa gán", fontSize = 8.sp, color = Color.White)
+                    }
+                } else if (values.isEmpty() || values.any { it == null }) {
                     Text("Không màu · Chưa đo", fontSize = 8.sp, color = Color.White)
                 }
             }
@@ -519,18 +566,33 @@ internal fun SurveyBoundsDialog(
     initial: SurveyBounds,
     initialRows: Int = 3,
     initialCols: Int = 3,
+    plotAreaM2: Long = 0L,
     onDismiss: () -> Unit,
     onSave: (SurveyBounds, Int, Int) -> Unit
 ) {
     val colors = FarmColors
+    fun gridProblem(nextRows: Int, nextCols: Int): String? =
+        if (plotAreaM2 > 0L) FarmZoningPolicy.gridError(plotAreaM2, nextRows, nextCols) else null
+    val startGrid = if (gridProblem(initialRows, initialCols) == null) {
+        ZoneGrid(initialRows.coerceIn(2, 6), initialCols.coerceIn(2, 6))
+    } else {
+        (if (plotAreaM2 > 0L) FarmZoningPolicy.autoGrid(plotAreaM2) else null) ?: ZoneGrid(2, 2)
+    }
     var bounds by remember { mutableStateOf(initial) }
-    var rows by remember { mutableIntStateOf(initialRows.coerceIn(2, 6)) }
-    var cols by remember { mutableIntStateOf(initialCols.coerceIn(2, 6)) }
+    var rows by remember { mutableIntStateOf(startGrid.rows) }
+    var cols by remember { mutableIntStateOf(startGrid.cols) }
     val latestBounds by rememberUpdatedState(bounds)
     val image = remember(photo.bitmap) { photo.bitmap.asImageBitmap() }
 
     @Composable
-    fun GridStepper(label: String, value: Int, onChange: (Int) -> Unit, modifier: Modifier) {
+    fun GridStepper(
+        label: String,
+        value: Int,
+        onChange: (Int) -> Unit,
+        modifier: Modifier,
+        canDecrease: Boolean = value > FarmZoningPolicy.MIN_GRID_SIDE,
+        canIncrease: Boolean = value < FarmZoningPolicy.MAX_GRID_SIDE
+    ) {
         Row(
             modifier.clip(RoundedCornerShape(10.dp)).background(colors.soft).padding(horizontal = 6.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -538,12 +600,20 @@ internal fun SurveyBoundsDialog(
         ) {
             Text(label, fontSize = 11.sp, color = colors.muted)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { onChange((value - 1).coerceIn(2, 6)) }, enabled = value > 2, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Outlined.Remove, "Giảm $label", Modifier.size(16.dp), tint = if (value > 2) colors.accent else colors.muted)
+                IconButton(
+                    onClick = { onChange((value - 1).coerceIn(FarmZoningPolicy.MIN_GRID_SIDE, FarmZoningPolicy.MAX_GRID_SIDE)) },
+                    enabled = canDecrease,
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(Icons.Outlined.Remove, "Giảm $label", Modifier.size(16.dp), tint = if (canDecrease) colors.accent else colors.muted)
                 }
                 Text("$value", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = colors.text)
-                IconButton(onClick = { onChange((value + 1).coerceIn(2, 6)) }, enabled = value < 6, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Outlined.Add, "Tăng $label", Modifier.size(16.dp), tint = if (value < 6) colors.accent else colors.muted)
+                IconButton(
+                    onClick = { onChange((value + 1).coerceIn(FarmZoningPolicy.MIN_GRID_SIDE, FarmZoningPolicy.MAX_GRID_SIDE)) },
+                    enabled = canIncrease,
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(Icons.Outlined.Add, "Tăng $label", Modifier.size(16.dp), tint = if (canIncrease) colors.accent else colors.muted)
                 }
             }
         }
@@ -639,9 +709,28 @@ internal fun SurveyBoundsDialog(
                     }
                 }
                 Text("Số ô khảo sát: ${rows}×${cols} (${rows * cols} ô)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
+                val currentProblem = gridProblem(rows, cols)
+                if (plotAreaM2 > 0L) {
+                    Text(
+                        "Mỗi khu tối thiểu ${FarmZoningPolicy.MIN_ZONE_AREA_M2} m² — thửa $plotAreaM2 m² tối đa ${FarmZoningPolicy.maxZones(plotAreaM2)} khu (≈ ${decimalText(plotAreaM2 * 100 / (rows * cols), 1)} m²/khu).",
+                        fontSize = 10.sp,
+                        color = if (currentProblem != null) MaterialTheme.colorScheme.error else colors.muted
+                    )
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GridStepper("Hàng", rows, { rows = it }, Modifier.weight(1f))
-                    GridStepper("Cột", cols, { cols = it }, Modifier.weight(1f))
+                    GridStepper(
+                        "Hàng", rows, { rows = it }, Modifier.weight(1f),
+                        canDecrease = rows > FarmZoningPolicy.MIN_GRID_SIDE,
+                        canIncrease = rows < FarmZoningPolicy.MAX_GRID_SIDE && gridProblem(rows + 1, cols) == null
+                    )
+                    GridStepper(
+                        "Cột", cols, { cols = it }, Modifier.weight(1f),
+                        canDecrease = cols > FarmZoningPolicy.MIN_GRID_SIDE,
+                        canIncrease = cols < FarmZoningPolicy.MAX_GRID_SIDE && gridProblem(rows, cols + 1) == null
+                    )
+                }
+                if (currentProblem != null) {
+                    Text(currentProblem, fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("Chiều rộng khung: ${(bounds.width * 100).roundToInt()}%", fontSize = 11.sp, color = colors.muted)
@@ -657,12 +746,23 @@ internal fun SurveyBoundsDialog(
                         valueRange = SurveyBounds.MIN_SPAN..1f
                     )
                 }
-                TextButton(onClick = { bounds = SurveyBounds.Default; rows = 3; cols = 3 }) {
+                TextButton(onClick = {
+                    bounds = SurveyBounds.Default
+                    val preferred = if (gridProblem(3, 3) == null) {
+                        ZoneGrid(3, 3)
+                    } else {
+                        (if (plotAreaM2 > 0L) FarmZoningPolicy.autoGrid(plotAreaM2) else null) ?: ZoneGrid(2, 2)
+                    }
+                    rows = preferred.rows
+                    cols = preferred.cols
+                }) {
                     Text("Về mặc định (3×3)")
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(bounds, rows, cols) }) { Text("Lưu vùng") } },
+        confirmButton = {
+            TextButton(enabled = gridProblem(rows, cols) == null, onClick = { onSave(bounds, rows, cols) }) { Text("Lưu vùng") }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Hủy") } }
     )
 }

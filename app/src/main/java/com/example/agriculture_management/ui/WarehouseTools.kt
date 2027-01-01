@@ -1,7 +1,5 @@
 package com.example.agriculture_management.ui
 
-import android.graphics.Bitmap
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -9,16 +7,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.room.withTransaction
 import com.example.agriculture_management.data.local.dao.StockLotDetailRow
 import com.example.agriculture_management.data.local.database.FarmDatabaseProvider
 import com.example.agriculture_management.data.local.entity.SupplyMove
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.EncodeHintType
-import com.google.zxing.qrcode.QRCodeWriter
 import java.time.*
 import java.util.UUID
 import kotlinx.coroutines.*
@@ -152,46 +146,5 @@ private fun SupplyDialog(farmId: String, close: () -> Unit) {
 
 @Composable
 internal fun OriginButton(farmId: String, lot: StockLotDetailRow) {
-    var open by remember(lot.lotId) { mutableStateOf(false) }
-    TextButton(onClick = { open = true }) { Text("QR nguồn gốc") }
-    if (!open) return
-    val dao = FarmDatabaseProvider.get(LocalContext.current).harvestAndInventoryDao()
-    var details by remember { mutableStateOf("Đang tạo mã…") }
-    var bitmap by remember { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(lot) {
-        try {
-            val origin = checkNotNull(dao.origin(farmId, lot.lotId))
-            details = buildString {
-                appendLine(origin.farm.take(100))
-                appendLine(lot.cropName.take(100) + " • Lô " + lot.lotCode)
-                origin.plot?.let { appendLine("Thửa: " + it.take(100)) }
-                origin.planted?.let { appendLine("Gieo: " + it) }
-                if (origin.harvest != null) {
-                    appendLine("Chăm sóc: " + origin.careCount + " lần")
-                    appendLine("Thu hoạch: " + dateText(origin.harvest))
-                } else appendLine("Lô điều chỉnh kho • Không có hồ sơ thu hoạch")
-                appendLine("Nhập kho: " + dateText(lot.receivedAt))
-                append("Hạn dùng: " + (lot.expiresOn ?: "Chưa ghi"))
-            }
-            val content = details
-            bitmap = withContext(Dispatchers.Default) {
-                val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, 768, 768,
-                    mapOf(EncodeHintType.CHARACTER_SET to "UTF-8"))
-                val pixels = IntArray(768 * 768) { if (matrix[it % 768, it / 768]) -16777216 else -1 }
-                Bitmap.createBitmap(pixels, 768, 768, Bitmap.Config.ARGB_8888)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            details = "Không thể tạo mã cho lô này."
-        }
-    }
-    AlertDialog(onDismissRequest = { open = false }, title = { Text("Nguồn gốc lô hàng") },
-        confirmButton = { TextButton(onClick = { open = false }) { Text("Đóng") } },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                bitmap?.let { Image(it.asImageBitmap(), "QR nguồn gốc", Modifier.fillMaxWidth().aspectRatio(1f)) }
-                Text(details)
-            }
-        })
+    LotOriginQrButton(farmId, lot.lotId)
 }
