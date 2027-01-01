@@ -284,11 +284,11 @@ class FarmOperationsRepositoryTest {
         val dueLater = (opsRepository.createReminder(farmId, null, "Kiểm tra kho", fakeNow + 100_000L) as Outcome.Ok).value
 
         assertEquals(FarmRecordStatus.PENDING, dueSoon.status)
-        assertEquals(1, database.reminderDao().findDueReminders(fakeNow + 10_000L).size)
+        assertEquals(1, database.reminderDao().findDueReminders(farmId, fakeNow + 10_000L).size)
 
         fakeNow += 2_000L
         opsRepository.toggleReminderCompleted(dueSoon.id, completed = true)
-        assertTrue(database.reminderDao().findDueReminders(fakeNow + 10_000L).isEmpty())
+        assertTrue(database.reminderDao().findDueReminders(farmId, fakeNow + 10_000L).isEmpty())
 
         val reminders = opsRepository.observeReminders(farmId).first()
         val doneRow = reminders.first { it.id == dueSoon.id }
@@ -400,8 +400,13 @@ class FarmOperationsRepositoryTest {
         val restoredReminder = opsRepository.observeReminders(farmId).first().first { it.id == "rem_restored_1" }
         assertEquals(FarmRecordStatus.DONE, restoredReminder.status)
 
-        // Malformed JSON must fail cleanly
-        assertTrue(opsRepository.restoreFromBackupJson("{not-valid-json").isRejected())
+        // Malformed JSON must fail cleanly with a user-facing message (no raw parser exception)
+        val malformed = opsRepository.restoreFromBackupJson("{not-valid-json")
+        assertTrue(malformed.isRejected())
+        assertEquals(
+            "Tệp sao lưu không hợp lệ: tệp không đúng định dạng JSON.",
+            (malformed as Outcome.Rejected).reasons.single()
+        )
     }
 
     @Test
@@ -467,12 +472,12 @@ class FarmOperationsRepositoryTest {
         val task = (result as Outcome.Ok).value
         assertTrue(opsRepository.moveTask("other-farm", task.id, FarmRecordStatus.IN_PROGRESS) is Outcome.Rejected)
         assertTrue(opsRepository.moveTask(farmId, task.id, FarmRecordStatus.IN_PROGRESS) is Outcome.Ok)
-        assertEquals(task.id, database.reminderDao().findDueReminders(fakeNow).single().id)
+        assertEquals(task.id, database.reminderDao().findDueReminders(farmId, fakeNow).single().id)
         assertTrue(opsRepository.postponeTask(farmId, task.id) is Outcome.Ok)
         val moved = database.reminderDao().findById(task.id)
         assertEquals(FarmRecordStatus.IN_PROGRESS, moved?.status)
         assertEquals(fakeNow + 3_600_000L, moved?.dueAt)
-        assertTrue(database.reminderDao().findDueReminders(fakeNow).isEmpty())
+        assertTrue(database.reminderDao().findDueReminders(farmId, fakeNow).isEmpty())
         assertTrue(opsRepository.moveTask(farmId, task.id, FarmRecordStatus.DONE) is Outcome.Ok)
         assertTrue(opsRepository.postponeTask(farmId, task.id) is Outcome.Rejected)
     }
@@ -1060,6 +1065,77 @@ class FarmOperationsRepositoryTest {
             assertEquals(11.94, plot.latitude!!, 1e-9)
             assertEquals(108.45, plot.longitude!!, 1e-9)
         }
+    }
+
+    @Test
+    fun saleIgnoresLotsReceivedAfterSaleDay() = runTest {
+        val zone = java.time.ZoneId.systemDefault()
+        val harvestDay = java.time.LocalDate.of(2027, 1, 8)
+        val harvestAt = harvestDay.atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+        assertTrue(opsRepository.recordHarvest(farmId, plantingId, cropId, 5, "Lô tương lai", harvestedAt = harvestAt).isOk())
+
+        val saleDay = java.time.LocalDate.of(2027, 1, 1)
+        val saleAt = saleDay.atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+        val saleDayEnd = saleDay.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        assertTrue(database.harvestAndInventoryDao()
+            .findAvailableLotsFifo(farmId, cropName, saleDay.toString(), saleDayEnd).isEmpty())
+        assertTrue(opsRepository.recordSaleFifo(farmId, cropName, 1, 5_000L, soldAt = saleAt).isRejected())
+        assertEquals(5_000L, database.harvestAndInventoryDao().getCropAvailableGrams(farmId, cropId))
+
+        assertTrue(opsRepository.recordSaleFifo(farmId, cropName, 2, 10_000L, soldAt = harvestAt).isOk())
+        assertEquals(3_000L, database.harvestAndInventoryDao().getCropAvailableGrams(farmId, cropId))
+    }
+
+    @Test
+    fun dueRemindersAreScopedToFarm() = runTest {
+        createOtherFarm(database)
+        opsRepository.createReminder("other", null, "Việc nông trại khác", fakeNow)
+        opsRepository.createReminder(farmId, plantingId, "Việc nhà", fakeNow)
+
+        val due = database.reminderDao().findDueReminders(farmId, fakeNow + 1_000L)
+        assertEquals(listOf("Việc nhà"), due.map { it.title })
+        val otherDue = database.reminderDao().findDueReminders("other", fakeNow + 1_000L)
+        assertEquals(listOf("Việc nông trại khác"), otherDue.map { it.title })
+    }
+
+    @Test
+    fun updateCareActivityClearsFieldsThatDoNotApplyToNewType() = runTest {
+        val water = (opsRepository.recordCareActivity(
+            plantingId = plantingId, type = "WATER", title = "Tưới rau", note = "", irrigationMinutes = 30
+        ) as Outcome.Ok).value
+        assertTrue(opsRepository.updateCareActivity(water.id, "WATER", "Tưới rau lần 2", "").isOk())
+        assertEquals(30, database.activityDao().findById(water.id)?.irrigationMinutes ?: -1)
+
+        assertTrue(opsRepository.updateCareActivity(water.id, "SPRAY", "Phun thuốc", "Sâu ăn lá").isOk())
+        val sprayed = database.activityDao().findById(water.id)
+        assertEquals("SPRAY", sprayed?.type)
+        assertNull(sprayed?.irrigationMinutes)
+        assertNull(sprayed?.isolationDays)
+
+        val spray = (opsRepository.recordCareActivity(
+            plantingId = plantingId, type = "SPRAY", title = "Phun thuốc đợt 1", note = "", isolationDays = 7
+        ) as Outcome.Ok).value
+        assertTrue(opsRepository.updateCareActivity(spray.id, "WATER", "Tưới lại", "").isOk())
+        val watered = database.activityDao().findById(spray.id)
+        assertEquals("WATER", watered?.type)
+        assertNull(watered?.isolationDays)
+    }
+
+    @Test
+    fun adjustStockDeductsSoonestExpiringLotFirst() = runTest {
+        val zone = java.time.ZoneId.systemDefault()
+        val day = java.time.LocalDate.of(2026, 5, 10)
+        val at = day.atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+        assertTrue(opsRepository.recordHarvest(farmId, plantingId, cropId, 4, "Lô hạn xa", harvestedAt = at, expiresOn = "2026-06-30").isOk())
+        assertTrue(opsRepository.recordHarvest(farmId, plantingId, cropId, 3, "Lô hạn gần", harvestedAt = at + 1_000L, expiresOn = "2026-05-20").isOk())
+        val lotIds = database.harvestAndInventoryDao().listAllStockLots().filter { it.cropId == cropId }
+            .associate { it.expiresOn to it.id }
+
+        assertTrue(opsRepository.adjustStockToKg(farmId, cropId, 5, "Hao hụt").isOk())
+        val remaining = database.harvestAndInventoryDao().findAvailableLotsByCropId(farmId, cropId)
+            .associate { it.lotId to it.availableGrams }
+        assertEquals(1_000L, remaining[lotIds["2026-05-20"]])
+        assertEquals(4_000L, remaining[lotIds["2026-06-30"]])
     }
 
     private fun Outcome<*>.isOk(): Boolean = this is Outcome.Ok

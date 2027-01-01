@@ -849,7 +849,7 @@ fun RecordScreen(
                     activeKind == 0 && selectedCropStockKg.toLong() + quantity > Int.MAX_VALUE ->
                         error = "Khối lượng vượt giới hạn cho phép."
                     else -> {
-                        val finalNote = note.trim().ifBlank { "$land • $date" }
+                        val finalNote = note.trim()
                         if (operationsViewModel != null) {
                             val anyPlantingOnPlot = activePlantings.firstOrNull { it.plotId == selectedPlotId }
                                 ?: harvestablePlantings.firstOrNull { it.plotId == selectedPlotId }
@@ -1463,9 +1463,15 @@ fun RemindersScreen(
     var deleteRoomTarget by remember { mutableStateOf<ReminderRow?>(null) }
     var deleteLegacyIndex by remember { mutableStateOf<Int?>(null) }
     var title by rememberSaveable { mutableStateOf("") }
-    var selectedLandName by rememberSaveable { mutableStateOf(lands.firstOrNull()?.name ?: "Toàn nông trại") }
+    var selectedLandName by rememberSaveable { mutableStateOf("Toàn nông trại") }
     var date by rememberSaveable { mutableStateOf(today()) }
+    var editTime by remember { mutableStateOf(LocalTime.of(9, 0)) }
     var error by remember { mutableStateOf("") }
+
+    fun plantingOnPlot(plotId: String?): String? =
+        plantings.firstOrNull { it.plotId == plotId && it.status == "ACTIVE" }?.id
+            ?: plantings.firstOrNull { it.plotId == plotId && it.status == "PLANNED" }?.id
+            ?: plantings.firstOrNull { it.plotId == plotId }?.id
 
     val landChoices = remember(lands) {
         (listOf("Toàn nông trại") + lands.map { it.name }).distinct()
@@ -1507,6 +1513,7 @@ fun RemindersScreen(
                                     title = rem.title
                                     selectedLandName = rem.plotName ?: "Toàn nông trại"
                                     date = formatEpochDate(rem.dueAt)
+                                    editTime = Instant.ofEpochMilli(rem.dueAt).atZone(ZoneId.systemDefault()).toLocalTime()
                                     error = ""
                                     dialog = true
                                 },
@@ -1596,8 +1603,9 @@ fun RemindersScreen(
                 editingReminder = null
                 editingLegacyIndex = null
                 title = ""
-                selectedLandName = lands.firstOrNull()?.name ?: "Toàn nông trại"
+                selectedLandName = "Toàn nông trại"
                 date = today()
+                editTime = LocalTime.of(9, 0)
                 error = ""
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
@@ -1634,7 +1642,7 @@ fun RemindersScreen(
                     } else if (parsedDate == null) {
                         error = "Vui lòng chọn ngày hợp lệ."
                     } else if (operationsViewModel != null) {
-                        val dueMillis = parsedDate.atTime(9, 0)
+                        val dueMillis = parsedDate.atTime(editTime)
                             .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
                         val editingTarget = editingReminder
                         if (editingTarget != null) {
@@ -1642,10 +1650,7 @@ fun RemindersScreen(
                             val nextPlantingId = when {
                                 selectedLandName == originalScope -> editingTarget.plantingId
                                 selectedLandName == "Toàn nông trại" -> null
-                                else -> {
-                                    val plotId = lands.firstOrNull { it.name == selectedLandName }?.id
-                                    plantings.firstOrNull { it.plotId == plotId }?.id
-                                }
+                                else -> plantingOnPlot(lands.firstOrNull { it.name == selectedLandName }?.id)
                             }
                             operationsViewModel.updateReminder(
                                 reminderId = editingTarget.id,
@@ -1658,7 +1663,7 @@ fun RemindersScreen(
                             }
                         } else {
                             val matchedPlotId = lands.firstOrNull { it.name == selectedLandName }?.id
-                            val matchedPlantingId = plantings.firstOrNull { it.plotId == matchedPlotId }?.id
+                            val matchedPlantingId = plantingOnPlot(matchedPlotId)
                             operationsViewModel.addReminder(
                                 plantingId = matchedPlantingId,
                                 title = title.trim(),

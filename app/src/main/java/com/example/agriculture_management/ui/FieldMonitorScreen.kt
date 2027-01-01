@@ -271,7 +271,7 @@ internal fun FieldMonitorScreen(
                     selectedVisit = null
                     changeGridDims(grid.rows, grid.cols)
                     selectedZone = -1
-                    gridNotice = "Đã tự phân vùng ${grid.rows}×${grid.cols} khu (≈ ${decimalText(land.area.toLong() * 100 / grid.cells, 1)} m²/khu)."
+                    gridNotice = "Đã tự phân vùng ${grid.rows}×${grid.cols} khu (≈ ${decimalText(land.area.toLong() * 100 / grid.cells, 2)} m²/khu)."
                 }
                 is Outcome.Rejected -> gridNotice = outcome.reasons.firstOrNull() ?: "Không tự phân vùng được."
             }
@@ -844,7 +844,7 @@ private fun CropZoneDialog(
                 }
                 Text("${cells.count { it != null }}/$zoneCount khu đã gán cây", fontSize = 11.sp, color = colors.muted)
                 Text(
-                    "Mỗi khu ≈ ${decimalText(plotAreaM2 * 100 / zoneCount, 1)} m² (tối thiểu ${FarmZoningPolicy.MIN_ZONE_AREA_M2} m²/khu).",
+                    "Mỗi khu ≈ ${decimalText(plotAreaM2 * 100 / zoneCount, 2)} m² (tối thiểu ${FarmZoningPolicy.MIN_ZONE_AREA_M2} m²/khu).",
                     fontSize = 11.sp, color = colors.muted
                 )
                 if (gridProblem != null) Text(gridProblem, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
@@ -1090,7 +1090,7 @@ private fun SurveyDialog(
                     fontSize = 12.sp
                 )
                 Text(
-                    "Mỗi khu tối thiểu ${FarmZoningPolicy.MIN_ZONE_AREA_M2} m² — thửa ${number(plotAreaM2.toInt())} m² tối đa ${FarmZoningPolicy.maxZones(plotAreaM2)} khu (≈ ${decimalText(plotAreaM2 * 100 / zoneCount, 1)} m²/khu).",
+                    "Mỗi khu tối thiểu ${FarmZoningPolicy.MIN_ZONE_AREA_M2} m² — thửa ${number(plotAreaM2.toInt())} m² tối đa ${FarmZoningPolicy.maxZones(plotAreaM2)} khu (≈ ${decimalText(plotAreaM2 * 100 / zoneCount, 2)} m²/khu).",
                     fontSize = 10.sp,
                     color = colors.muted
                 )

@@ -87,7 +87,7 @@ fun LoginScreen(
     authError: String? = null,
     onLogin: (identifier: String, password: String) -> Unit = { _, _ -> },
     onRegister: (displayName: String, email: String, phone: String, password: String, farmName: String) -> Unit = { _, _, _, _, _ -> },
-    onResetPassword: (email: String, phone: String, newPassword: String, onDone: () -> Unit) -> Unit = { _, _, _, d -> d() },
+    onResetPassword: (email: String, phone: String, newPassword: String, onDone: () -> Unit, onError: (String) -> Unit) -> Unit = { _, _, _, d, _ -> d() },
     previewOnlyEnter: (() -> Unit)? = null
 ) {
     var isRegisterMode by rememberSaveable { mutableStateOf(false) }
@@ -286,10 +286,8 @@ fun LoginScreen(
         ResetPasswordDialog(
             loading = loading,
             onDismiss = { showResetDialog = false },
-            onSubmit = { resetEmail, resetPhone, newPass ->
-                onResetPassword(resetEmail, resetPhone, newPass) {
-                    showResetDialog = false
-                }
+            onSubmit = { resetEmail, resetPhone, newPass, onFail ->
+                onResetPassword(resetEmail, resetPhone, newPass, { showResetDialog = false }, onFail)
             }
         )
     }
@@ -299,7 +297,7 @@ fun LoginScreen(
 private fun ResetPasswordDialog(
     loading: Boolean,
     onDismiss: () -> Unit,
-    onSubmit: (email: String, phone: String, newPassword: String) -> Unit
+    onSubmit: (email: String, phone: String, newPassword: String, onError: (String) -> Unit) -> Unit
 ) {
     var email by rememberSaveable { mutableStateOf("") }
     var phone by rememberSaveable { mutableStateOf("") }
@@ -324,7 +322,7 @@ private fun ResetPasswordDialog(
                     when {
                         email.isBlank() || !email.contains("@") -> err = "Nhập email hợp lệ."
                         newPassword.length < 6 -> err = "Mật khẩu mới phải từ 6 ký tự."
-                        else -> onSubmit(email.trim(), phone.trim(), newPassword)
+                        else -> onSubmit(email.trim(), phone.trim(), newPassword) { err = it }
                     }
                 }
             ) { Text("Xác nhận") }

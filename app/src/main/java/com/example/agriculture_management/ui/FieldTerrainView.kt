@@ -712,7 +712,7 @@ internal fun SurveyBoundsDialog(
                 val currentProblem = gridProblem(rows, cols)
                 if (plotAreaM2 > 0L) {
                     Text(
-                        "Mỗi khu tối thiểu ${FarmZoningPolicy.MIN_ZONE_AREA_M2} m² — thửa $plotAreaM2 m² tối đa ${FarmZoningPolicy.maxZones(plotAreaM2)} khu (≈ ${decimalText(plotAreaM2 * 100 / (rows * cols), 1)} m²/khu).",
+                        "Mỗi khu tối thiểu ${FarmZoningPolicy.MIN_ZONE_AREA_M2} m² — thửa $plotAreaM2 m² tối đa ${FarmZoningPolicy.maxZones(plotAreaM2)} khu (≈ ${decimalText(plotAreaM2 * 100 / (rows * cols), 2)} m²/khu).",
                         fontSize = 10.sp,
                         color = if (currentProblem != null) MaterialTheme.colorScheme.error else colors.muted
                     )

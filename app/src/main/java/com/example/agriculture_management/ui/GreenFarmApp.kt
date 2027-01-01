@@ -252,8 +252,8 @@ fun GreenFarmApp(store: FarmState? = null) {
                             onRegister = { name, email, phone, pass, farmName ->
                                 authViewModel.register(name, email, phone, pass, farmName) { home() }
                             },
-                            onResetPassword = { email, phone, newPass, onDone ->
-                                authViewModel.resetPassword(email, phone, newPass, onDone)
+                            onResetPassword = { email, phone, newPass, onDone, onError ->
+                                authViewModel.resetPassword(email, phone, newPass, onDone, onError)
                             }
                         )
                         Screen.Home -> ReferenceHome(
@@ -551,14 +551,14 @@ fun GreenFarmApp(store: FarmState? = null) {
                             farmName = authState.farm?.name.orEmpty(),
                             farmAddress = authState.farm?.address.orEmpty(),
                             cloudSyncState = cloudSyncState,
-                            onUpdateProfile = { name, email, phone, onDone ->
-                                authViewModel.updateProfile(name, email, phone, onDone)
+                            onUpdateProfile = { name, email, phone, onDone, onError ->
+                                authViewModel.updateProfile(name, email, phone, onDone, onError)
                             },
-                            onUpdateFarm = { name, address, onDone ->
-                                authViewModel.updateFarm(name, address, onDone)
+                            onUpdateFarm = { name, address, onDone, onError ->
+                                authViewModel.updateFarm(name, address, onDone, onError)
                             },
-                            onChangePassword = { oldPass, newPass, onDone ->
-                                authViewModel.changePassword(oldPass, newPass, onDone)
+                            onChangePassword = { oldPass, newPass, onDone, onError ->
+                                authViewModel.changePassword(oldPass, newPass, onDone, onError)
                             },
                             onNavigate = ::go,
                             logout = {

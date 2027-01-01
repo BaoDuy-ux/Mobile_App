@@ -150,7 +150,13 @@ class AuthViewModel(
         }
     }
 
-    fun resetPassword(email: String, phone: String, newPassword: String, onSuccess: () -> Unit) {
+    fun resetPassword(
+        email: String,
+        phone: String,
+        newPassword: String,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit = {}
+    ) {
         if (_uiState.value.loading) return
         viewModelScope.launch {
             _uiState.update { it.copy(loading = true, error = null, successMessage = null) }
@@ -162,19 +168,29 @@ class AuthViewModel(
                         }
                         onSuccess()
                     }
-                    is Outcome.Rejected -> _uiState.update {
-                        it.copy(loading = false, error = outcome.reasons.firstOrNull())
+                    is Outcome.Rejected -> {
+                        val message = outcome.reasons.firstOrNull() ?: "Không thể đặt lại mật khẩu."
+                        _uiState.update { it.copy(loading = false, error = message) }
+                        onError(message)
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _uiState.update { it.copy(loading = false, error = e.message ?: "Không thể đặt lại mật khẩu.") }
+                val message = e.message ?: "Không thể đặt lại mật khẩu."
+                _uiState.update { it.copy(loading = false, error = message) }
+                onError(message)
             }
         }
     }
 
-    fun updateProfile(displayName: String, email: String, phone: String, onSuccess: () -> Unit = {}) {
+    fun updateProfile(
+        displayName: String,
+        email: String,
+        phone: String,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
         val userId = _uiState.value.user?.id ?: return
         if (_uiState.value.loading) return
         viewModelScope.launch {
@@ -187,19 +203,28 @@ class AuthViewModel(
                         }
                         onSuccess()
                     }
-                    is Outcome.Rejected -> _uiState.update {
-                        it.copy(loading = false, error = outcome.reasons.firstOrNull())
+                    is Outcome.Rejected -> {
+                        val message = outcome.reasons.firstOrNull() ?: "Không thể cập nhật hồ sơ."
+                        _uiState.update { it.copy(loading = false, error = message) }
+                        onError(message)
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _uiState.update { it.copy(loading = false, error = e.message ?: "Không thể cập nhật hồ sơ.") }
+                val message = e.message ?: "Không thể cập nhật hồ sơ."
+                _uiState.update { it.copy(loading = false, error = message) }
+                onError(message)
             }
         }
     }
 
-    fun changePassword(currentPassword: String, newPassword: String, onSuccess: () -> Unit = {}) {
+    fun changePassword(
+        currentPassword: String,
+        newPassword: String,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
         val userId = _uiState.value.user?.id ?: return
         if (_uiState.value.loading) return
         viewModelScope.launch {
@@ -212,19 +237,28 @@ class AuthViewModel(
                         }
                         onSuccess()
                     }
-                    is Outcome.Rejected -> _uiState.update {
-                        it.copy(loading = false, error = outcome.reasons.firstOrNull())
+                    is Outcome.Rejected -> {
+                        val message = outcome.reasons.firstOrNull() ?: "Không thể đổi mật khẩu."
+                        _uiState.update { it.copy(loading = false, error = message) }
+                        onError(message)
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _uiState.update { it.copy(loading = false, error = e.message ?: "Không thể đổi mật khẩu.") }
+                val message = e.message ?: "Không thể đổi mật khẩu."
+                _uiState.update { it.copy(loading = false, error = message) }
+                onError(message)
             }
         }
     }
 
-    fun updateFarm(name: String, address: String, onSuccess: () -> Unit = {}) {
+    fun updateFarm(
+        name: String,
+        address: String,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
         val farmId = _uiState.value.farm?.id ?: return
         if (_uiState.value.loading) return
         viewModelScope.launch {
@@ -241,14 +275,18 @@ class AuthViewModel(
                         }
                         onSuccess()
                     }
-                    is Outcome.Rejected -> _uiState.update {
-                        it.copy(loading = false, error = outcome.reasons.firstOrNull())
+                    is Outcome.Rejected -> {
+                        val message = outcome.reasons.firstOrNull() ?: "Không thể cập nhật thông tin nông trại."
+                        _uiState.update { it.copy(loading = false, error = message) }
+                        onError(message)
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _uiState.update { it.copy(loading = false, error = e.message ?: "Không thể cập nhật thông tin nông trại.") }
+                val message = e.message ?: "Không thể cập nhật thông tin nông trại."
+                _uiState.update { it.copy(loading = false, error = message) }
+                onError(message)
             }
         }
     }

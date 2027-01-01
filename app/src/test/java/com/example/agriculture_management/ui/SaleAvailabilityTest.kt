@@ -24,4 +24,17 @@ class SaleAvailabilityTest {
         assertEquals(SaleAvailability(3150, 0), saleAvailability(lots, "a", today.minusDays(1)))
         assertEquals(SaleAvailability(0, 0), saleAvailability(lots, null, today))
     }
+
+    @Test fun excludesLotsReceivedAfterSaleDay() {
+        val zone = java.time.ZoneId.systemDefault()
+        val dayStart = today.atStartOfDay(zone).toInstant().toEpochMilli()
+        val dayEnd = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val mixed = listOf(
+            lot(700, null).copy(receivedAt = dayStart),
+            lot(1300, null).copy(receivedAt = dayEnd),
+            lot(2500, "2026-02-27").copy(receivedAt = dayStart)
+        )
+        assertEquals(SaleAvailability(700, 2500), saleAvailability(mixed, "a", today))
+        assertEquals(SaleAvailability(2000, 2500), saleAvailability(mixed, "a", today.plusDays(1)))
+    }
 }

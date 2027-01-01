@@ -42,11 +42,11 @@ interface ReminderDao {
     @Query(
         """
         SELECT * FROM reminders
-        WHERE status IN ('PENDING', 'IN_PROGRESS', 'IN_REVIEW') AND dueAt <= :deadlineMillis
+        WHERE farmId = :farmId AND status IN ('PENDING', 'IN_PROGRESS', 'IN_REVIEW') AND dueAt <= :deadlineMillis
         ORDER BY dueAt ASC
         """
     )
-    suspend fun findDueReminders(deadlineMillis: Long): List<ReminderEntity>
+    suspend fun findDueReminders(farmId: String, deadlineMillis: Long): List<ReminderEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(reminder: ReminderEntity)

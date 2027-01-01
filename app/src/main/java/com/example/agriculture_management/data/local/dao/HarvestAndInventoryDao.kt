@@ -134,12 +134,19 @@ interface HarvestAndInventoryDao {
         INNER JOIN crops c ON c.id = sl.cropId
         LEFT JOIN stock_movements sm ON sm.lotId = sl.id
         WHERE sl.farmId = :farmId AND c.name = :cropName AND (sl.expiresOn IS NULL OR sl.expiresOn >= :soldDay)
+          AND sl.receivedAt < :soldDayEndMillis
         GROUP BY sl.id, sl.lotCode, sl.cropId, c.name, sl.receivedAt
         HAVING COALESCE(SUM(sm.quantityDeltaGrams), 0) > 0
         ORDER BY sl.expiresOn IS NULL, sl.expiresOn ASC, sl.receivedAt ASC
         """
     )
-    suspend fun findAvailableLotsFifo(farmId: String, cropName: String, soldDay: String = java.time.LocalDate.now().toString()): List<AvailableLotRow>
+    suspend fun findAvailableLotsFifo(
+        farmId: String,
+        cropName: String,
+        soldDay: String = java.time.LocalDate.now().toString(),
+        soldDayEndMillis: Long = java.time.LocalDate.parse(soldDay).plusDays(1)
+            .atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+    ): List<AvailableLotRow>
 
     @Query(
         """
@@ -178,7 +185,7 @@ interface HarvestAndInventoryDao {
         WHERE sl.farmId = :farmId AND sl.cropId = :cropId
         GROUP BY sl.id, sl.lotCode, sl.cropId, c.name, sl.receivedAt
         HAVING COALESCE(SUM(sm.quantityDeltaGrams), 0) > 0
-        ORDER BY sl.receivedAt ASC
+        ORDER BY sl.expiresOn IS NULL, sl.expiresOn ASC, sl.receivedAt ASC
         """
     )
     suspend fun findAvailableLotsByCropId(farmId: String, cropId: String): List<AvailableLotRow>

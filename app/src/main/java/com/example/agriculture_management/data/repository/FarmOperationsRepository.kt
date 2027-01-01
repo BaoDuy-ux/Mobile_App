@@ -158,7 +158,9 @@ class FarmOperationsRepository(
             type = cleanType,
             title = title.trim(),
             note = note.trim(),
-            performedAt = performedAt ?: current.performedAt
+            performedAt = performedAt ?: current.performedAt,
+            irrigationMinutes = if (cleanType == "WATER") current.irrigationMinutes else null,
+            isolationDays = if (cleanType == "SPRAY") current.isolationDays else null
         )
         return Outcome.Ok(Unit)
     }
@@ -287,7 +289,8 @@ class FarmOperationsRepository(
 
         return database.withTransaction {
             val soldDay = java.time.Instant.ofEpochMilli(soldAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
-            val availableLots = inventoryDao.findAvailableLotsFifo(farmId, cropName, soldDay.toString())
+            val soldDayEndMillis = soldDay.plusDays(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            val availableLots = inventoryDao.findAvailableLotsFifo(farmId, cropName, soldDay.toString(), soldDayEndMillis)
             val totalAvailableGrams = availableLots.sumOf { it.availableGrams }
             if (totalAvailableGrams < requiredGrams) {
                 val availableKg = totalAvailableGrams / 1000L
